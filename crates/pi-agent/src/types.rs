@@ -166,6 +166,8 @@ pub enum AgentEvent {
         tool_call_id: String,
         tool_name: String,
         result: ToolResult,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
         is_error: bool,
     },
 }
@@ -555,6 +557,7 @@ mod tests {
             tool_call_id: "call-1".into(),
             tool_name: "echo".into(),
             result: ToolResult::text("ok"),
+            duration_ms: Some(5),
             is_error: false,
         };
         let value = serde_json::to_value(&event).unwrap();
@@ -562,6 +565,7 @@ mod tests {
         assert_eq!(value["toolCallId"], "call-1");
         assert_eq!(value["toolName"], "echo");
         assert_eq!(value["isError"], false);
+        assert_eq!(value["durationMs"], 5);
         assert_eq!(value["result"]["content"][0]["type"], "text");
 
         let back: AgentEvent = serde_json::from_value(value).unwrap();

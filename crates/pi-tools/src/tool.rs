@@ -86,6 +86,7 @@ impl ToolResult {
             details: self.details,
             usage: self.usage,
             added_tool_names: self.added_tool_names,
+            duration_ms: None,
             is_error: false,
             timestamp: pi_core::now_ms(),
         }

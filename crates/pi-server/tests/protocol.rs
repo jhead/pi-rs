@@ -184,6 +184,8 @@ fn exhaustively_maps_assistant_content_and_stop_reasons() {
         error_message: None,
         raw_stop_reason: None,
         end_turn: None,
+        thinking_level: None,
+        duration_ms: None,
         timestamp: 123,
     };
 
@@ -234,6 +236,7 @@ fn maps_user_and_tool_messages_without_leaking_non_json_details() {
         details: Some(json!({ "nested": { "ok": true } })),
         usage: None,
         added_tool_names: None,
+        duration_ms: None,
         is_error: false,
         timestamp: 2,
     };
@@ -259,6 +262,7 @@ fn rejects_tool_results_associated_with_a_different_call() {
         details: None,
         usage: None,
         added_tool_names: None,
+        duration_ms: None,
         is_error: false,
         timestamp: 2,
     };
@@ -293,6 +297,8 @@ fn pending_message(stop_reason: StopReason) -> AssistantMessage {
         error_message: None,
         raw_stop_reason: None,
         end_turn: None,
+        thinking_level: None,
+        duration_ms: None,
         timestamp: 123,
     }
 }

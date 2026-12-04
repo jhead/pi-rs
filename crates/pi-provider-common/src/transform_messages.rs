@@ -208,6 +208,7 @@ pub fn transform_messages(
                     details: None,
                     usage: None,
                     added_tool_names: None,
+                    duration_ms: None,
                     is_error: true,
                     timestamp: now_ms(),
                 }));

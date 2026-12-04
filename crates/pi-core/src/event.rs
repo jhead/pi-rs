@@ -10,6 +10,7 @@
 
 use std::pin::Pin;
 use std::task::{Context as TaskContext, Poll};
+use std::time::Instant;
 
 use futures_core::Stream;
 use serde::{Deserialize, Serialize};
@@ -159,6 +160,34 @@ impl AssistantMessageEvent {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ResponseTimer {
+    timestamp: i64,
+    started: Instant,
+}
+
+impl ResponseTimer {
+    fn new() -> Self {
+        Self {
+            timestamp: crate::now_ms(),
+            started: Instant::now(),
+        }
+    }
+
+    fn stamp(self, mut event: AssistantMessageEvent) -> AssistantMessageEvent {
+        let message = match &mut event {
+            AssistantMessageEvent::Done { message, .. } => message,
+            AssistantMessageEvent::Error { error, .. } => error,
+            _ => return event,
+        };
+        if message.duration_ms.is_none() && message.timestamp >= self.timestamp {
+            message.duration_ms =
+                Some((self.started.elapsed().as_secs_f64() * 1000.0).round() as u64);
+        }
+        event
+    }
+}
+
 /// Boxed stream of protocol events. The concrete type is erased so it can cross
 /// crate and FFI boundaries; every provider returns this.
 pub struct AssistantMessageEventStream {
@@ -167,8 +196,10 @@ pub struct AssistantMessageEventStream {
 
 impl AssistantMessageEventStream {
     pub fn new(stream: impl Stream<Item = AssistantMessageEvent> + Send + 'static) -> Self {
+        use futures_util::StreamExt;
+        let timer = ResponseTimer::new();
         Self {
-            inner: Box::pin(stream),
+            inner: Box::pin(stream.map(move |event| timer.stamp(event))),
         }
     }
 
@@ -181,8 +212,13 @@ impl AssistantMessageEventStream {
     pub fn channel(buffer: usize) -> (AssistantMessageEventSink, Self) {
         let (tx, rx) = tokio::sync::mpsc::channel(buffer.max(1));
         (
-            AssistantMessageEventSink { tx },
-            Self::new(tokio_stream::wrappers::ReceiverStream::new(rx)),
+            AssistantMessageEventSink {
+                tx,
+                timer: ResponseTimer::new(),
+            },
+            Self {
+                inner: Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx)),
+            },
         )
     }
 
@@ -246,16 +282,46 @@ impl std::fmt::Debug for AssistantMessageEventStream {
 #[derive(Clone, Debug)]
 pub struct AssistantMessageEventSink {
     tx: tokio::sync::mpsc::Sender<AssistantMessageEvent>,
+    timer: ResponseTimer,
 }
 
 impl AssistantMessageEventSink {
     /// Send an event. Returns `false` once the consumer has dropped the stream,
     /// which providers should treat as a cancellation signal.
     pub async fn send(&self, event: AssistantMessageEvent) -> bool {
-        self.tx.send(event).await.is_ok()
+        self.tx.send(self.timer.stamp(event)).await.is_ok()
     }
 
     pub fn is_closed(&self) -> bool {
         self.tx.is_closed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn response_timing_preserves_forwarded_and_predating_messages() {
+        let timer = ResponseTimer::new();
+        let mut message = AssistantMessage::pending("api", "provider", "model");
+        message.stop_reason = StopReason::Stop;
+        for (timestamp, existing, timed) in [
+            (timer.timestamp - 1, None, false),
+            (timer.timestamp, None, true),
+            (timer.timestamp, Some(27), true),
+        ] {
+            message.timestamp = timestamp;
+            message.duration_ms = existing;
+            let terminal = timer.stamp(AssistantMessageEvent::Done {
+                reason: DoneReason::Stop,
+                message: message.clone(),
+            });
+            let measured = terminal.terminal_message().unwrap().duration_ms;
+            assert_eq!(measured.is_some(), timed);
+            if existing.is_some() {
+                assert_eq!(measured, existing);
+            }
+        }
     }
 }

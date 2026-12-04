@@ -62,6 +62,8 @@ fn assistant_message(content: Vec<AssistantContent>, stop_reason: StopReason) ->
         error_message: None,
         raw_stop_reason: None,
         end_turn: None,
+        thinking_level: None,
+        duration_ms: None,
         timestamp: 1,
     })
 }
@@ -87,6 +89,7 @@ fn tool_result_message(tool_call_id: &str, tool_name: &str) -> AgentMessage {
         details: None,
         usage: None,
         added_tool_names: None,
+        duration_ms: None,
         is_error: false,
         timestamp: 1,
     })

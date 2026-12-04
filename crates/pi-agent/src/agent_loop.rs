@@ -424,12 +424,16 @@ async fn stream_assistant_response(
                 })
                 .await;
             }
-            AssistantMessageEvent::Done { message, .. } => {
-                return finish_assistant_message(context, emit, message.clone(), added_partial)
-                    .await;
-            }
-            AssistantMessageEvent::Error { error, .. } => {
-                return finish_assistant_message(context, emit, error.clone(), added_partial).await;
+            AssistantMessageEvent::Done { message, .. }
+            | AssistantMessageEvent::Error { error: message, .. } => {
+                let mut message = message.clone();
+                message.thinking_level = Some(
+                    config
+                        .stream_options
+                        .reasoning
+                        .map_or(pi_core::ModelThinkingLevel::Off, Into::into),
+                );
+                return finish_assistant_message(context, emit, message, added_partial).await;
             }
             other => {
                 // Only track partials once `start` established one, matching upstream.
@@ -492,6 +496,7 @@ struct ExecutedToolCallBatch {
 
 #[derive(Clone)]
 struct FinalizedToolCall {
+    duration_ms: Option<u64>,
     tool_call: ToolCall,
     result: ToolResult,
     is_error: bool,
@@ -528,6 +533,7 @@ async fn fail_tool_calls_from_truncated_message(
     for tool_call in tool_calls {
         emit_tool_execution_start(emit, tool_call).await;
         let finalized = FinalizedToolCall {
+            duration_ms: None,
             tool_call: tool_call.clone(),
             result: error_tool_result(format!(
                 "Tool call \"{}\" was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.",
@@ -589,6 +595,7 @@ async fn execute_tool_calls_sequential(
             prepare_tool_call(context, assistant_message, tool_call, config, &signal).await;
         let finalized = match preparation {
             Preparation::Immediate { result, is_error } => FinalizedToolCall {
+                duration_ms: None,
                 tool_call: tool_call.clone(),
                 result,
                 is_error,
@@ -649,6 +656,7 @@ async fn execute_tool_calls_parallel(
         match preparation {
             Preparation::Immediate { result, is_error } => {
                 let finalized = FinalizedToolCall {
+                    duration_ms: None,
                     tool_call: tool_call.clone(),
                     result,
                     is_error,
@@ -661,6 +669,7 @@ async fn execute_tool_calls_parallel(
                 entries.push(Entry::Pending(Box::pin(async move {
                     if aborted(&call_signal) {
                         let finalized = FinalizedToolCall {
+                            duration_ms: None,
                             tool_call: tool_call.clone(),
                             result: error_tool_result("Operation aborted"),
                             is_error: true,
@@ -807,6 +816,7 @@ async fn prepare_tool_call(
 }
 
 struct ExecutedToolCall {
+    duration_ms: u64,
     result: ToolResult,
     is_error: bool,
 }
@@ -832,9 +842,12 @@ async fn execute_prepared_tool_call(
     let tool_context = ToolContext::new(context.env.clone())
         .with_tool_call_id(tool_call.id.clone())
         .with_on_update(on_update);
+    let start = std::time::Instant::now();
     let outcome = tool
         .execute(args.clone(), &tool_context, signal.clone())
         .await;
+
+    let duration_ms = (start.elapsed().as_secs_f64() * 1000.0).round() as u64;
 
     let updates = buffer.lock().take().unwrap_or_default();
     for partial in updates {
@@ -849,10 +862,12 @@ async fn execute_prepared_tool_call(
 
     match outcome {
         Ok(result) => ExecutedToolCall {
+            duration_ms,
             result,
             is_error: false,
         },
         Err(error) => ExecutedToolCall {
+            duration_ms,
             result: error_tool_result(error.message()),
             is_error: true,
         },
@@ -915,6 +930,7 @@ async fn finalize_executed_tool_call(
     }
 
     FinalizedToolCall {
+        duration_ms: Some(executed.duration_ms),
         tool_call: tool_call.clone(),
         result,
         is_error,
@@ -935,6 +951,7 @@ async fn emit_tool_execution_end(finalized: &FinalizedToolCall, emit: &AgentEven
         tool_call_id: finalized.tool_call.id.clone(),
         tool_name: finalized.tool_call.name.clone(),
         result: finalized.result.clone(),
+        duration_ms: finalized.duration_ms,
         is_error: finalized.is_error,
     })
     .await;
@@ -953,6 +970,7 @@ fn create_tool_result_message(finalized: &FinalizedToolCall) -> ToolResultMessag
             .added_tool_names
             .clone()
             .filter(|names| !names.is_empty()),
+        duration_ms: finalized.duration_ms,
         is_error: finalized.is_error,
         timestamp: pi_core::now_ms(),
     }

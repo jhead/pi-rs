@@ -279,6 +279,7 @@ async fn serializes_assistant_thinking_tool_calls_and_tool_results_for_replay() 
             details: None,
             usage: None,
             added_tool_names: None,
+            duration_ms: None,
             is_error: false,
             timestamp: 2,
         }),

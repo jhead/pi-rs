@@ -336,6 +336,7 @@ async fn estimates_prompt_and_output_tokens_from_the_serialized_context() {
                 details: None,
                 usage: None,
                 added_tool_names: None,
+                duration_ms: None,
                 is_error: false,
                 timestamp: 2,
             }),

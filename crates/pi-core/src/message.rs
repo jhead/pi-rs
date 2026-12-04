@@ -232,6 +232,12 @@ pub struct AssistantMessage {
     /// Provider indication that the model explicitly ended its turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_turn: Option<bool>,
+    /// Requested by the agent loop for this response.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<crate::ModelThinkingLevel>,
+    /// Elapsed response time in milliseconds when the stream observed its start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
     pub timestamp: TimestampMs,
 }
 
@@ -256,6 +262,8 @@ impl AssistantMessage {
             error_message: None,
             raw_stop_reason: None,
             end_turn: None,
+            thinking_level: None,
+            duration_ms: None,
             timestamp: now_ms(),
         }
     }
@@ -295,6 +303,9 @@ pub struct ToolResultMessage {
     /// Names from `Context.tools` that became available after this result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_tool_names: Option<Vec<String>>,
+    /// Time spent executing the tool, excluding hooks and skipped calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
     /// Always serialized. Upstream declares `isError: boolean` as required, so
     /// omitting it when false produces a message the TypeScript side rejects.
     #[serde(default)]
@@ -316,6 +327,7 @@ impl ToolResultMessage {
             details: None,
             usage: None,
             added_tool_names: None,
+            duration_ms: None,
             is_error,
             timestamp: now_ms(),
         }

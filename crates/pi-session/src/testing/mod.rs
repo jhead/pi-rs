@@ -193,6 +193,8 @@ fn assistant_message(text: &str) -> AgentMessage {
         error_message: None,
         raw_stop_reason: None,
         end_turn: None,
+        thinking_level: None,
+        duration_ms: None,
         timestamp: 1,
     })
 }
@@ -1333,6 +1335,7 @@ async fn persists_termination(fixture: ConformanceFixture) {
                 details: None,
                 usage: None,
                 added_tool_names: None,
+                duration_ms: None,
                 is_error: false,
                 timestamp: 1,
             }),

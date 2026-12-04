@@ -102,6 +102,8 @@ pub fn assistant_message_with_usage(text: &str, usage: Usage) -> AgentMessage {
         error_message: None,
         raw_stop_reason: None,
         end_turn: None,
+        thinking_level: None,
+        duration_ms: None,
         timestamp: 1,
     })
 }

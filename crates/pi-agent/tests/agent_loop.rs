@@ -844,6 +844,7 @@ async fn prepare_and_finish_bracket_requests_and_only_prepare_selected_turns() {
         let order = Arc::new(Mutex::new(Vec::new()));
         let hook = Arc::new(RequestLifecycle(order.clone()));
         let mut config = base_config();
+        config.set_thinking_level(pi_core::ModelThinkingLevel::High);
         config.prepare_request = Some(hook.clone());
         config.finish_turn = Some(hook);
         let before_next = order.clone();
@@ -876,6 +877,14 @@ async fn prepare_and_finish_bracket_requests_and_only_prepare_selected_turns() {
         )
         .await
         .unwrap();
+        for message in &messages {
+            if let AgentMessage::Assistant(assistant) = message {
+                assert_eq!(
+                    assistant.thinking_level,
+                    Some(pi_core::ModelThinkingLevel::High)
+                );
+            }
+        }
         assert_eq!(
             script.requests()[0].context.system_prompt.as_deref(),
             Some("prepared")
@@ -1337,6 +1346,33 @@ async fn aborted_batches_account_for_every_call_without_running_skipped_tools() 
         );
         let events = run.collect_events().await;
         let messages = run.result().await.unwrap();
+        let result_durations: Vec<_> = messages
+            .iter()
+            .filter_map(|m| match m {
+                AgentMessage::ToolResult(result) => Some(result.duration_ms),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            result_durations
+                .iter()
+                .map(Option::is_some)
+                .collect::<Vec<_>>(),
+            [mode == ToolExecutionMode::Sequential, false, false]
+        );
+        for event in &events {
+            if let AgentEvent::ToolExecutionEnd {
+                tool_call_id,
+                duration_ms,
+                ..
+            } = event
+            {
+                assert_eq!(
+                    duration_ms.is_some(),
+                    tool_call_id == "one" && mode == ToolExecutionMode::Sequential
+                );
+            }
+        }
         let results: Vec<_> = messages
             .iter()
             .filter_map(|m| match m {

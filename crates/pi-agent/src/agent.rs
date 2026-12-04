@@ -576,6 +576,8 @@ impl Agent {
             error_message: Some(error.message()),
             raw_stop_reason: None,
             end_turn: None,
+            thinking_level: None,
+            duration_ms: None,
             timestamp: pi_core::now_ms(),
         });
 
