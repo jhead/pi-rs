@@ -53,7 +53,7 @@ fn is_valid_thought_signature(signature: Option<&str>) -> bool {
         return false;
     }
     body.chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/')
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '_' | '-'))
 }
 
 /// Only signatures minted by this exact provider+model can be replayed.
@@ -70,11 +70,12 @@ fn resolve_thought_signature(
 
 fn gemini_major_version(model_id: &str) -> Option<u32> {
     let id = model_id.to_lowercase();
-    let rest = id
-        .strip_prefix("gemini-live-")
-        .or_else(|| id.strip_prefix("gemini-"))?;
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse().ok()
+    id.match_indices("gemini-").find_map(|(start, prefix)| {
+        let rest = &id[start + prefix.len()..];
+        let version = rest.strip_prefix("live-").unwrap_or(rest);
+        let digits = version.bytes().take_while(u8::is_ascii_digit).count();
+        version[..digits].parse().ok()
+    })
 }
 
 /// Models behind the Google APIs that need explicit ids on function calls and
@@ -274,7 +275,7 @@ pub fn convert_messages(model: &Model, context: &Context) -> Vec<Content> {
                     Vec::new()
                 };
 
-                let has_text = !text_result.is_empty();
+                let has_text = !text_result.trim().is_empty();
                 let has_images = !image_parts.is_empty();
                 let multimodal = supports_multimodal_function_response(&model.id);
 
@@ -427,7 +428,7 @@ pub fn resolve_google_function_calling_mode(
 pub fn map_stop_reason(reason: &str) -> StopReason {
     match reason {
         "STOP" => StopReason::Stop,
-        "MAX_TOKENS" => StopReason::Length,
+        "MAX_TOKENS" | "CONTINUATION" => StopReason::Length,
         _ => StopReason::Error,
     }
 }
@@ -519,6 +520,18 @@ mod tests {
             ..Default::default()
         }));
         assert!(!is_thinking_part(&Part::default()));
+    }
+
+    #[test]
+    fn accepts_url_safe_google_signatures_and_prefixed_model_ids() {
+        assert_eq!(
+            resolve_thought_signature(true, Some("a-_=")).as_deref(),
+            Some("a-_=")
+        );
+        assert_eq!(resolve_thought_signature(false, Some("a-_=")), None);
+        assert!(requires_tool_call_id("host/Google-Gemini-live-4"));
+        assert!(!requires_tool_call_id("host/gemini-2.5-flash"));
+        assert_eq!(map_stop_reason("CONTINUATION"), StopReason::Length);
     }
 
     #[test]

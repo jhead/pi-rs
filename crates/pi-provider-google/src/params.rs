@@ -62,7 +62,11 @@ pub(crate) fn build_request_body(
         .extra
         .extend(google.generation_config.clone());
 
-    let supports_strict_mode = supports_google_strict_tool_sampling(&model.id);
+    let supports_strict_mode = model
+        .compat
+        .as_ref()
+        .and_then(|compat| compat.supports_strict_mode)
+        .unwrap_or_else(|| supports_google_strict_tool_sampling(&model.id));
     let tools = context.tools();
     let function_calling_mode = if tools.is_empty() {
         None
