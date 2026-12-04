@@ -172,6 +172,7 @@ struct StreamState {
     scratch: HashMap<usize, ToolScratch>,
     pending_reasoning_details: HashMap<String, String>,
     has_finish_reason: bool,
+    native_finish_reason: Option<String>,
 }
 
 async fn run_stream(
@@ -190,6 +191,7 @@ async fn run_stream(
         scratch: HashMap::new(),
         pending_reasoning_details: HashMap::new(),
         has_finish_reason: false,
+        native_finish_reason: None,
     };
 
     match stream_inner(&http, &model, &context, &options, &mut state, &sink).await {
@@ -324,6 +326,22 @@ async fn stream_inner(
             StopReason::Stop
         };
     }
+    if let Some(native) = state.native_finish_reason.as_deref() {
+        let message = &mut state.output;
+        if message.stop_reason == StopReason::Stop
+            && native.eq_ignore_ascii_case("MALFORMED_RESPONSE")
+            && !message.content.iter().any(|block| match block {
+                AssistantContent::ToolCall(_) => true,
+                AssistantContent::Text(text) => !text.text.trim().is_empty(),
+                _ => false,
+            })
+        {
+            message.stop_reason = StopReason::Error;
+            message.error_message = Some(format!(
+                "OpenRouter returned an empty response (native_finish_reason: {native})"
+            ));
+        }
+    }
     if state.output.stop_reason == StopReason::Error {
         return Err(AiError::other(
             state
@@ -387,12 +405,31 @@ async fn handle_chunk(
         }
     }
 
+    if model.provider == "openrouter" || model.base_url.contains("openrouter.ai") {
+        if let Some(native) = choice
+            .get("native_finish_reason")
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+        {
+            state.native_finish_reason = Some(native.to_owned());
+        }
+    }
     if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
         state.output.raw_stop_reason = Some(reason.to_string());
         let (stop_reason, error_message) = map_stop_reason(reason);
         state.output.stop_reason = stop_reason;
         if let Some(message) = error_message {
             state.output.error_message = Some(message);
+        }
+        if let Some(native) = state
+            .native_finish_reason
+            .as_deref()
+            .filter(|native| *native != reason)
+        {
+            state.output.raw_stop_reason = Some(format!("{reason}.{native}"));
+            if let Some(message) = &mut state.output.error_message {
+                message.push_str(&format!(" (native_finish_reason: {native})"));
+            }
         }
         state.has_finish_reason = true;
     }

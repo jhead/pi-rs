@@ -81,6 +81,36 @@ async fn azure_resolves_the_endpoint_and_sends_the_deployment_name() {
 }
 
 #[tokio::test]
+async fn openrouter_retries_only_empty_malformed_stops() {
+    for (visible, native, stop) in [
+        ("", "MALFORMED_RESPONSE", StopReason::Error),
+        ("hello", "MALFORMED_RESPONSE", StopReason::Stop),
+        ("", "STOP", StopReason::Stop),
+    ] {
+        let chunk = json!({"choices":[{"delta":{"content":visible},"finish_reason":"stop","native_finish_reason":native}]});
+        let server =
+            MockProvider::raw(ENDPOINT, &format!("data: {chunk}\n\ndata: [DONE]\n\n"), 200).await;
+        let model = model(
+            "gemini",
+            Api::OpenAiCompletions,
+            "openrouter",
+            &server.base_url(),
+        );
+        let stream = OpenAiCompletionsClient::new()
+            .stream(&model, &Context::default(), &options_with_key("test"))
+            .await
+            .unwrap();
+        let message = collect(stream).await.terminal;
+        assert_eq!(message.raw_stop_reason, Some(format!("stop.{native}")));
+        assert_eq!(message.stop_reason, stop);
+        assert_eq!(
+            pi_http::is_retryable_assistant_error(&message),
+            stop == StopReason::Error
+        );
+    }
+}
+
+#[tokio::test]
 async fn partial_snapshots_grow_monotonically() {
     let provider = MockProvider::sse(ENDPOINT, "completions_text.sse").await;
     let model = completions_model(&provider.base_url());
