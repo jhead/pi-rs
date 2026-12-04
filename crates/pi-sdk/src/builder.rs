@@ -117,13 +117,16 @@ impl Pi {
                     signal: request.signal.clone(),
                     ..Default::default()
                 };
-                if let Some(resolved) = pi
+                let resolved = pi
                     .resolve_request_auth(&model.provider, &overrides)
                     .await
                     .map_err(|error| match error {
-                    pi_auth::AuthError::Cancelled => AiError::Aborted,
-                    other => AiError::auth(other.message()),
-                })? {
+                        pi_auth::AuthError::Cancelled => AiError::Aborted,
+                        other => AiError::auth(other.message()),
+                    })?;
+                let mut headers = pi_core::ProviderHeaders::new();
+                if let Some(resolved) = resolved {
+                    headers = resolved.auth.headers;
                     if let Some(url) = resolved.auth.base_url {
                         model.base_url = url;
                     }
@@ -131,21 +134,19 @@ impl Pi {
                     let mut env = resolved.env;
                     env.append(&mut request.env);
                     request.env = env;
-                    // Model overrides supersede auth headers. Explicit request
-                    // overrides (including suppression by null) have final say.
-                    for (name, value) in resolved.auth.headers {
-                        let present = request
-                            .headers
-                            .keys()
-                            .any(|key| key.eq_ignore_ascii_case(&name))
-                            || model.headers.as_ref().is_some_and(|headers| {
-                                headers.keys().any(|key| key.eq_ignore_ascii_case(&name))
-                            });
-                        if !present {
-                            request.headers.insert(name, value);
-                        }
-                    }
                 }
+                // Adapters may inspect auth headers before building their wire
+                // headers. Give them the resolved view, including explicit nulls.
+                let model_headers = model
+                    .headers
+                    .iter()
+                    .flatten()
+                    .map(|(key, value)| (key.clone(), Some(value.clone())));
+                for (name, value) in model_headers.chain(std::mem::take(&mut request.headers)) {
+                    headers.retain(|key, _| !key.eq_ignore_ascii_case(&name));
+                    headers.insert(name, value);
+                }
+                request.headers = headers;
                 client.stream_simple(&model, &context, &options).await
             })
         }))

@@ -275,7 +275,7 @@ async fn explicit_auth_hooks_override_stored_credentials() {
 #[tokio::test]
 async fn anthropic_environment_tokens_use_bearer_auth_and_request_headers_can_suppress_it() {
     let faux = FauxProvider::new();
-    faux.set_texts(&["ok", "overridden"]);
+    faux.set_texts(&["ok", "model", "overridden"]);
     let pi = Pi::builder()
         .with_api_client(faux.client())
         .with_auth_context(
@@ -296,6 +296,16 @@ async fn anthropic_environment_tokens_use_bearer_auth_and_request_headers_can_su
         Some("Bearer access")
     );
     assert!(!format!("{request:?}").contains("Bearer access"));
+
+    model.headers = Some([("AUTHORIZATION".into(), "model-bearer".into())].into());
+    agent.set_model(model.clone());
+    agent.prompt_text("model override", vec![]).await.unwrap();
+    let request = faux.last_request().unwrap().options.stream.request;
+    assert_eq!(request.headers.len(), 1);
+    assert_eq!(
+        request.headers["AUTHORIZATION"].as_deref(),
+        Some("model-bearer")
+    );
 
     let mut options = pi_core::SimpleStreamOptions::default();
     options
