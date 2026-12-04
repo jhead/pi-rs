@@ -323,6 +323,10 @@ pub struct ModelCompat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires_non_null_assistant_content: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires_tools_with_tool_history: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vllm_priority: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_reasoning_replay: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_mid_convo_effort: Option<bool>,
@@ -449,7 +453,8 @@ pub struct Model {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_limits: Option<ModelInputLimits>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sampling_params_by_thinking_level: Option<BTreeMap<ModelThinkingLevel, serde_json::Map<String, Value>>>,
+    pub sampling_params_by_thinking_level:
+        Option<BTreeMap<ModelThinkingLevel, serde_json::Map<String, Value>>>,
     /// Additional provider-specific metadata, including Radius routing details.
     #[serde(flatten, default)]
     pub extra: serde_json::Map<String, Value>,
