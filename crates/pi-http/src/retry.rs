@@ -259,46 +259,55 @@ where
 /// Subscription / quota exhaustion. Deterministic, so never retried even when
 /// the wording also matches a transient pattern.
 const NON_RETRYABLE_PROVIDER_LIMIT_PATTERNS: &[&str] = &[
-    // OpenCode Zen returns these as 429 JSON error types; they are account
-    // limits, not throttles.
     "GoUsageLimitError",
     "FreeUsageLimitError",
     "Monthly usage limit reached",
     "available balance",
-    // Generic quota / budget / billing exhaustion. `insufficient_quota` is
-    // OpenAI's billing code; the rest cover common gateway wording.
     "insufficient_quota",
     "out of budget",
     "quota exceeded",
     "billing",
+    "subscription_sharing_usage_limit_exceeded",
+    "subscription_sharing_workplace_individual_usage_limit_exceeded",
+    r#""code"\s*:\s*"?1308(?:$|[^0-9])"#,
 ];
 
 const RETRYABLE_PROVIDER_ERROR_PATTERNS: &[&str] = &[
-    // Provider load, HTTP status, server-side transients.
     "overloaded",
+    "server_busy",
+    "servers are currently busy",
+    "currently experiencing high demand",
+    "model is at capacity",
+    "admission ceiling",
     "rate.?limit",
     "too many requests",
-    "429",
-    "500",
-    "502",
-    "503",
-    "504",
-    "524",
-    "service.?unavailable",
+    "^throttling error:",
+    "rate increased too quickly",
+    "(?:^|[^a-z0-9])(?:429|500|502|503|504|520|524|525)(?:$|[^a-z0-9])",
+    "service.?(?:is.?)?(?:temporarily.?)?unavailable",
+    "provider.?(?:is.?)?temporarily.?unavailable",
     "server.?error",
     "internal.?error",
-    // Wrapper/gateway text, including OpenRouter "Provider returned error".
-    "provider.?returned.?error",
+    "provider.?returned.?(?:an.?)?error",
+    r#""type"\s*:\s*"api_error""#,
     "exceeded request buffer limit while retrying upstream",
-    // Network, proxy and fetch transport failures. Covers OpenAI Codex raw
-    // fetch failures and OpenRouter connection drops.
+    "unable to forward upstream",
+    "upstream.?request.?failed",
+    "upstream_stream_read_error",
+    "stream was interrupted",
+    "http/?2 stream failed",
+    "upstream.?sse.?stream.?failed",
     "network.?error",
     "connection.?error",
     "connection.?refused",
     "connection.?lost",
+    "connection.?closed",
     "other side closed",
     "fetch failed",
+    r"request to \S+ failed, reason:",
     "getaddrinfo",
+    "(?:^|[^a-z0-9_])(?:ECONNRESET|ECONNABORTED|ECONNREFUSED|ETIMEDOUT|EPIPE)(?:$|[^a-z0-9_])",
+    "connection reset by peer",
     "ENOTFOUND",
     "EAI_AGAIN",
     "upstream.?connect",
@@ -308,23 +317,32 @@ const RETRYABLE_PROVIDER_ERROR_PATTERNS: &[&str] = &[
     "timed? out",
     "timeout",
     "terminated",
-    // WebSocket transports report close/error text instead of HTTP text.
     "websocket.?closed",
     "websocket.?error",
-    // Premature stream endings from SDKs and transports.
+    "websocket.?connection.?limit.?reached",
     "ended without",
     "stream ended before message_stop",
     "stream ended before a terminal response event",
     "http2 request did not get a response",
-    // A rejected provider-requested delay must flow through the outer policy so
-    // the caller can surface or abort the backoff.
+    "provider finish_reason: error",
+    "provider stopped with: error",
+    "provider stopped with: malformed_response",
+    "returned an empty response",
+    "stopped before completing the response",
+    "stream disconnected before completion",
+    "cut short after the reply had begun",
+    "ended the response before it was complete",
+    "connection to the provider was reset",
+    "reported a failure while generating the response",
+    "pending stream has been canceled",
     "retry delay",
-    // Explicit mid-stream retry guidance from OpenAI Responses and Bedrock.
     "you can retry your request",
     "try your request again",
     "please retry your request",
-    // gRPC-based providers (NVIDIA NIM).
+    "repeat the request later",
     "ResourceExhausted",
+    "subscription_sharing_usage_unavailable",
+    "subscription_sharing_user_unavailable",
 ];
 
 fn build_pattern(parts: &[&str]) -> Regex {
@@ -370,6 +388,8 @@ pub struct AssistantRetryPolicy {
     pub max_retries: u32,
     /// Per-attempt delay is `base_delay_ms * 2^(attempt - 1)`.
     pub base_delay_ms: u64,
+    /// Maximum agent-level delay between calls.
+    pub max_agent_delay_ms: u64,
 }
 
 impl Default for AssistantRetryPolicy {
@@ -378,7 +398,16 @@ impl Default for AssistantRetryPolicy {
             enabled: true,
             max_retries: 3,
             base_delay_ms: 1_000,
+            max_agent_delay_ms: 60_000,
         }
+    }
+}
+
+impl AssistantRetryPolicy {
+    fn delay_ms(&self, attempt: u32) -> u64 {
+        self.base_delay_ms
+            .saturating_mul(2u64.saturating_pow(attempt.saturating_sub(1)))
+            .min(self.max_agent_delay_ms)
     }
 }
 
@@ -424,7 +453,6 @@ where
         Some(p) if p.enabled => p.max_retries,
         _ => 0,
     };
-    let base_delay_ms = policy.map(|p| p.base_delay_ms).unwrap_or(0);
 
     let mut attempt = 0u32;
     let mut last_retry: Option<(u32, String)> = None;
@@ -457,7 +485,7 @@ where
             .clone()
             .unwrap_or_else(|| "Unknown error".to_string());
         last_retry = Some((attempt, error_message.clone()));
-        let delay_ms = base_delay_ms.saturating_mul(2u64.saturating_pow(attempt - 1));
+        let delay_ms = policy.map_or(0, |p| p.delay_ms(attempt));
         if let Some(observer) = observer {
             observer.on_retry_scheduled(attempt, max_attempts, delay_ms, &error_message);
         }
@@ -803,6 +831,11 @@ mod tests {
             "524 status code (no body)",
             "HTTP2 request did not get a response",
             "websocket closed unexpectedly",
+            "upstream_error: upstream SSE stream failed",
+            "Provider stopped with: MALFORMED_RESPONSE",
+            "Throttling error: Too many tokens, please wait",
+            "read ECONNRESET",
+            "Provider API error (525): TLS handshake failed",
         ];
         for text in cases {
             assert!(is_retryable_assistant_error(&error_message(text)), "{text}");
@@ -819,6 +852,10 @@ mod tests {
             "GoUsageLimitError: rate limit reached",
             "Monthly usage limit reached, enable available balance",
             "503 billing issue on your account",
+            "429 subscription_sharing_workplace_individual_usage_limit_exceeded",
+            r#"429 {"code":"1308"}"#,
+            "decoded body exceeds 50331648 bytes",
+            "invalid config xECONNRESET",
         ];
         for text in cases {
             assert!(
@@ -826,6 +863,13 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn caps_agent_backoff_even_after_integer_saturation() {
+        let policy = AssistantRetryPolicy::default();
+        assert_eq!(policy.delay_ms(1), 1_000);
+        assert_eq!(policy.delay_ms(u32::MAX), 60_000);
     }
 
     #[test]
@@ -876,6 +920,7 @@ mod tests {
         enabled: true,
         max_retries: 3,
         base_delay_ms: 0,
+        max_agent_delay_ms: 60_000,
     };
 
     #[tokio::test]
@@ -1050,6 +1095,7 @@ mod tests {
             enabled: true,
             max_retries: 3,
             base_delay_ms: 60_000,
+            ..Default::default()
         };
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(10)).await;
