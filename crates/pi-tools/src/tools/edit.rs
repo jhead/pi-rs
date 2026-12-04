@@ -88,15 +88,20 @@ just to connect distant changes."
         })
     }
 
-    /// Compatibility shim for two shapes models keep producing: `edits` sent as
-    /// a JSON string, and a single top-level `oldText`/`newText` pair.
+    /// Normalize a single edit, stringified edits and legacy top-level pairs before validation.
     fn prepare_arguments(&self, args: Value) -> Value {
         let Value::Object(mut map) = args else {
             return args;
         };
-        if let Some(Value::String(raw)) = map.get("edits") {
-            if let Ok(parsed @ Value::Array(_)) = serde_json::from_str::<Value>(raw) {
-                map.insert("edits".into(), parsed);
+        if let Some(edits) = map.get_mut("edits") {
+            let parsed = edits
+                .as_str()
+                .and_then(|raw| serde_json::from_str(raw).ok());
+            let candidate = parsed.as_ref().unwrap_or(edits);
+            if candidate["oldText"].is_string() && candidate["newText"].is_string() {
+                *edits = Value::Array(vec![candidate.clone()]);
+            } else if let Some(array @ Value::Array(_)) = parsed {
+                *edits = array;
             }
         }
 
@@ -433,6 +438,19 @@ mod tests {
             "edits": "[{\"oldText\":\"a\",\"newText\":\"b\"}]"
         }));
         assert_eq!(prepared["edits"][0]["oldText"], "a");
+    }
+
+    #[test]
+    fn normalizes_single_edits_before_validation() {
+        let edit = json!({"oldText": "a", "newText": "b"});
+        for input in [edit.clone(), Value::String(edit.to_string())] {
+            let args = EditTool::new().prepare_arguments(json!({"path":"file","edits":input}));
+            assert_eq!(args["edits"], json!([edit]));
+        }
+        for invalid in [json!({"oldText": "a"}), json!("{}"), json!("invalid")] {
+            let args = EditTool::new().prepare_arguments(json!({"edits":invalid}));
+            assert_eq!(args["edits"], invalid);
+        }
     }
 
     #[test]
