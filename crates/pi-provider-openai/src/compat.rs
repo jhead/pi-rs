@@ -21,6 +21,9 @@ pub struct CompletionsCompat {
     pub max_tokens_field: MaxTokensField,
     pub requires_tool_result_name: bool,
     pub requires_assistant_after_tool_result: bool,
+    pub requires_non_null_assistant_content: bool,
+    pub requires_tools_with_tool_history: bool,
+    pub vllm_priority: Option<i64>,
     pub requires_thinking_as_text: bool,
     pub requires_reasoning_content_on_assistant_messages: bool,
     pub thinking_format: ThinkingFormat,
@@ -92,8 +95,6 @@ pub fn detect_completions_compat(model: &Model) -> CompletionsCompat {
         || is_zai;
 
     let is_grok = provider == "xai" || base_url.contains("api.x.ai");
-    let is_openrouter_developer_role_model =
-        is_openrouter && (model.id.starts_with("anthropic/") || model.id.starts_with("openai/"));
     let cache_control_format = if provider == "openrouter" && model.id.starts_with("anthropic/") {
         Some("anthropic".to_string())
     } else {
@@ -102,8 +103,7 @@ pub fn detect_completions_compat(model: &Model) -> CompletionsCompat {
 
     CompletionsCompat {
         supports_store: !is_non_standard,
-        supports_developer_role: is_openrouter_developer_role_model
-            || (!is_non_standard && !is_openrouter),
+        supports_developer_role: provider == "openai" || base_url.contains("api.openai.com"),
         supports_reasoning_effort: !is_grok
             && !is_zai
             && !is_moonshot
@@ -120,16 +120,17 @@ pub fn detect_completions_compat(model: &Model) -> CompletionsCompat {
         },
         requires_tool_result_name: false,
         requires_assistant_after_tool_result: false,
+        requires_non_null_assistant_content: false,
+        requires_tools_with_tool_history: false,
+        vllm_priority: None,
         requires_thinking_as_text: false,
         requires_reasoning_content_on_assistant_messages: is_deepseek,
-        thinking_format: if is_deepseek {
+        thinking_format: if is_deepseek || is_ant_ling {
             ThinkingFormat::Deepseek
         } else if is_zai {
             ThinkingFormat::Zai
         } else if is_together {
             ThinkingFormat::Together
-        } else if is_ant_ling {
-            ThinkingFormat::AntLing
         } else if is_openrouter {
             ThinkingFormat::Openrouter
         } else {
@@ -141,13 +142,10 @@ pub fn detect_completions_compat(model: &Model) -> CompletionsCompat {
         chat_template_args: Map::new(),
         zai_tool_stream: false,
         supports_thinking_token_budget: false,
-        supports_strict_mode: !is_moonshot
-            && !is_together
-            && !is_cloudflare_ai_gateway
-            && !is_nvidia,
+        supports_strict_mode: false,
         supports_openai_grammar_tools: false,
         cache_control_format,
-        send_session_affinity_headers: false,
+        send_session_affinity_headers: is_openrouter,
         deferred_tools_mode: None,
         session_affinity_format: if is_openrouter {
             SessionAffinityFormat::Openrouter
@@ -190,13 +188,21 @@ pub fn completions_compat(model: &Model) -> CompletionsCompat {
         requires_assistant_after_tool_result: compat
             .requires_assistant_after_tool_result
             .unwrap_or(detected.requires_assistant_after_tool_result),
+        requires_non_null_assistant_content: compat
+            .requires_non_null_assistant_content
+            .unwrap_or(false),
+        requires_tools_with_tool_history: compat.requires_tools_with_tool_history.unwrap_or(false),
+        vllm_priority: compat.vllm_priority,
         requires_thinking_as_text: compat
             .requires_thinking_as_text
             .unwrap_or(detected.requires_thinking_as_text),
         requires_reasoning_content_on_assistant_messages: compat
             .requires_reasoning_content_on_assistant_messages
             .unwrap_or(detected.requires_reasoning_content_on_assistant_messages),
-        thinking_format: compat.thinking_format.unwrap_or(detected.thinking_format),
+        thinking_format: match compat.thinking_format {
+            Some(ThinkingFormat::AntLing) => ThinkingFormat::Deepseek,
+            other => other.unwrap_or(detected.thinking_format),
+        },
         // Upstream deliberately falls back to `{}` here rather than the detected
         // value, so an explicit compat block clears any inherited routing.
         open_router_routing: compat.open_router_routing.clone(),
@@ -342,10 +348,11 @@ mod tests {
     }
 
     #[test]
-    fn openrouter_developer_role_only_for_anthropic_and_openai_models() {
+    fn openrouter_uses_system_role_and_session_affinity() {
         let mut m = model("openrouter", "https://openrouter.ai/api/v1");
         m.id = "anthropic/claude".into();
-        assert!(detect_completions_compat(&m).supports_developer_role);
+        assert!(!detect_completions_compat(&m).supports_developer_role);
+        assert!(detect_completions_compat(&m).send_session_affinity_headers);
         assert_eq!(
             detect_completions_compat(&m)
                 .cache_control_format

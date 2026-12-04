@@ -671,15 +671,15 @@ fn string_thinking_format_sends_a_bare_string() {
 }
 
 #[test]
-fn ant_ling_format_only_sends_mapped_efforts() {
+fn ant_ling_uses_deepseek_thinking_switch() {
     let mut model = reasoning_model("ant-ling", "https://api.ant-ling.com/v1", None);
-    // Without a mapping, ant-ling sends nothing.
     let body = build_body_for(&model, &Context::default(), &with_effort("high")).unwrap();
-    assert!(body.get("reasoning").is_none());
-
-    model.thinking_level_map = Some(thinking_map(&[(ModelThinkingLevel::High, Some("deep"))]));
-    let body = build_body_for(&model, &Context::default(), &with_effort("high")).unwrap();
-    assert_eq!(body["reasoning"], json!({ "effort": "deep" }));
+    assert_eq!(body["thinking"], json!({ "type": "enabled" }));
+    model.compat = Some(compat(|c| {
+        c.thinking_format = Some(ThinkingFormat::AntLing)
+    }));
+    let body = build_body_for(&model, &Context::default(), &options_with_key("k")).unwrap();
+    assert_eq!(body["thinking"], json!({ "type": "disabled" }));
 }
 
 #[test]
@@ -785,7 +785,8 @@ fn strict_tool() -> Tool {
 
 #[test]
 fn strict_tools_rewrite_the_schema_and_set_the_flag() {
-    let model = completions_model("https://api.openai.com/v1");
+    let mut model = completions_model("https://api.openai.com/v1");
+    model.compat = Some(compat(|c| c.supports_strict_mode = Some(true)));
     let context = Context::default().with_tools(vec![strict_tool()]);
     let body = build_body_for(&model, &context, &options_with_key("k")).unwrap();
 
@@ -899,8 +900,8 @@ fn a_regex_grammar_tool_uses_the_regex_syntax() {
 }
 
 #[test]
-fn an_empty_tools_array_is_sent_when_the_transcript_has_tool_history() {
-    let model = completions_model("https://api.openai.com/v1");
+fn empty_tools_with_history_is_opt_in() {
+    let mut model = completions_model("https://api.openai.com/v1");
     let mut assistant =
         pi_core::AssistantMessage::pending("openai-completions", "openai", "gpt-4o-mini");
     assistant.content = vec![AssistantContent::ToolCall(pi_core::ToolCall::new(
@@ -913,6 +914,15 @@ fn an_empty_tools_array_is_sent_when_the_transcript_has_tool_history() {
     ]);
 
     let body = build_body_for(&model, &context, &options_with_key("k")).unwrap();
+    assert!(body.get("tools").is_none());
+    model.compat = Some(compat(|c| {
+        c.requires_tools_with_tool_history = Some(true);
+        c.requires_non_null_assistant_content = Some(true);
+        c.vllm_priority = Some(-1);
+    }));
+    let body = build_body_for(&model, &context, &options_with_key("k")).unwrap();
+    assert_eq!(body["messages"][0]["content"], "");
+    assert_eq!(body["priority"], -1);
     assert_eq!(body["tools"], json!([]));
 }
 

@@ -835,7 +835,10 @@ async fn finish_blocks(
                         .get(&index)
                         .and_then(|s| s.partial_args.clone());
                     if let AssistantContent::ToolCall(block) = &mut state.output.content[index] {
-                        pi_http::json_parse::finish_tool_arguments(block, partial.as_deref().unwrap_or_default());
+                        pi_http::json_parse::finish_tool_arguments(
+                            block,
+                            partial.as_deref().unwrap_or_default(),
+                        );
                     }
                 }
                 // Drop the scratch so a replayed message only carries parsed args.
@@ -1048,7 +1051,7 @@ pub fn build_completions_body(
         if compat.zai_tool_stream {
             params.insert("tool_stream".into(), json!(true));
         }
-    } else if has_tool_history(&context.messages) {
+    } else if compat.requires_tools_with_tool_history && has_tool_history(&context.messages) {
         // Anthropic behind LiteLLM requires `tools` whenever the transcript has
         // tool calls or tool results, even when it is empty.
         tools = Some(Vec::new());
@@ -1064,6 +1067,10 @@ pub fn build_completions_body(
 
     if let Some(tool_choice) = provider_opt_value(options, ProviderOptionKey::ToolChoice) {
         params.insert("tool_choice".into(), tool_choice);
+    }
+
+    if let Some(priority) = compat.vllm_priority {
+        params.insert("priority".into(), json!(priority));
     }
 
     apply_thinking_params(&mut params, model, compat, reasoning_effort);
@@ -1202,7 +1209,7 @@ fn apply_thinking_params(
                 }
             }
         }
-        ThinkingFormat::Deepseek => {
+        ThinkingFormat::Deepseek | ThinkingFormat::AntLing => {
             if effort.is_some() {
                 params.insert("thinking".into(), json!({ "type": "enabled" }));
             } else if !off().is_null() {
@@ -1220,13 +1227,6 @@ fn apply_thinking_params(
                 params.insert("reasoning".into(), json!({ "effort": value }));
             } else if !off().is_null() {
                 params.insert("reasoning".into(), json!({ "effort": off().or("none") }));
-            }
-        }
-        ThinkingFormat::AntLing => {
-            if let Some(level) = effort {
-                if let MappedLevel::Value(value) = mapped(level) {
-                    params.insert("reasoning".into(), json!({ "effort": value }));
-                }
             }
         }
         ThinkingFormat::Together => {
@@ -1516,11 +1516,13 @@ pub fn convert_completions_messages(
                     params.push(json!({ "role": "user", "content": sanitize_surrogates(text) }));
                 }
                 UserContent::Blocks(blocks) => {
-                    if blocks.is_empty() {
+                    let content: Vec<Value> = blocks.iter()
+                        .filter(|block| !matches!(block, InputContent::Text(text) if text.text.is_empty()))
+                        .map(input_content_to_part).collect();
+                    if content.is_empty() {
                         i += 1;
                         continue;
                     }
-                    let content: Vec<Value> = blocks.iter().map(input_content_to_part).collect();
                     params.push(json!({ "role": "user", "content": content }));
                 }
             },
@@ -1550,7 +1552,7 @@ pub fn convert_completions_messages(
                         .content
                         .iter()
                         .any(|b| matches!(b, InputContent::Image(_)));
-                    let output = if !text_result.is_empty() {
+                    let output = if !text_result.trim().is_empty() {
                         text_result
                     } else if has_images {
                         "(see attached image)".to_string()
@@ -1655,7 +1657,8 @@ fn convert_assistant_message(
     // Some providers reject null content; use an empty string for those.
     message.insert(
         "content".into(),
-        if compat.requires_assistant_after_tool_result {
+        if compat.requires_assistant_after_tool_result || compat.requires_non_null_assistant_content
+        {
             json!("")
         } else {
             Value::Null
