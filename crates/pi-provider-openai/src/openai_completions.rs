@@ -237,6 +237,16 @@ async fn stream_inner(
         options.request.api_key.as_deref(),
         &options.request.headers,
     )?;
+    let azure_model;
+    let model = if model.provider == "azure" {
+        azure_model = Model {
+            base_url: crate::azure_openai_responses::resolve_azure_config(model, options)?.base_url,
+            ..model.clone()
+        };
+        &azure_model
+    } else {
+        model
+    };
     let compat = completions_compat(model);
     let grammar_props = create_grammar_tool_input_properties(
         context.tools.as_deref(),
@@ -995,7 +1005,12 @@ pub fn build_completions_body(
         .and_then(|s| parse_thinking_level(&s));
 
     let mut params = Map::new();
-    params.insert("model".into(), json!(model.id));
+    let deployment = if model.provider == "azure" {
+        crate::azure_openai_responses::resolve_deployment_name(model, options)
+    } else {
+        model.id.clone()
+    };
+    params.insert("model".into(), json!(deployment));
     // `messages` is inserted at the end so cache-control mutations land first;
     // the placeholder keeps upstream's key order.
     params.insert("messages".into(), Value::Null);

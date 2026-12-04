@@ -150,6 +150,13 @@ pub fn openai_provider_descriptors() -> Vec<ProviderDescriptor> {
             Auth::oauth_only("OpenAI (ChatGPT Plus/Pro)", true),
         ),
         ProviderDescriptor::new(
+            "azure",
+            "Azure",
+            None,
+            &[AZURE, COMPLETIONS],
+            Auth::env("Azure OpenAI API key", &["AZURE_OPENAI_API_KEY"]),
+        ),
+        ProviderDescriptor::new(
             "azure-openai-responses",
             "Azure OpenAI",
             None,

@@ -58,6 +58,29 @@ async fn text_stream_emits_the_full_event_sequence() {
 }
 
 #[tokio::test]
+async fn azure_resolves_the_endpoint_and_sends_the_deployment_name() {
+    let provider = MockProvider::sse(ENDPOINT, "completions_text.sse").await;
+    let model = model("catalog-id", Api::OpenAiCompletions, "azure", "");
+    let mut options = options_with_key("test");
+    options
+        .request
+        .env
+        .insert("AZURE_OPENAI_BASE_URL".into(), provider.base_url());
+    options.request.env.insert(
+        "AZURE_OPENAI_DEPLOYMENT_NAME_MAP".into(),
+        "catalog-id=my-deployment".into(),
+    );
+    let stream = OpenAiCompletionsClient::new()
+        .stream(&model, &Context::default(), &options)
+        .await
+        .unwrap();
+    let collected = collect(stream).await;
+    assert_eq!(collected.terminal.stop_reason, StopReason::Stop);
+    assert_eq!(collected.terminal.model, "catalog-id");
+    assert_eq!(provider.request_body()["model"], "my-deployment");
+}
+
+#[tokio::test]
 async fn partial_snapshots_grow_monotonically() {
     let provider = MockProvider::sse(ENDPOINT, "completions_text.sse").await;
     let model = completions_model(&provider.base_url());

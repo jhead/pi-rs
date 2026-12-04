@@ -37,10 +37,11 @@ use pi_provider_common::simple_options::build_base_options;
 pub const API: &str = "azure-openai-responses";
 
 const DEFAULT_AZURE_API_VERSION: &str = "v1";
-const AZURE_TOOL_CALL_PROVIDERS: [&str; 4] = [
+const AZURE_TOOL_CALL_PROVIDERS: [&str; 5] = [
     "openai",
     "openai-codex",
     "opencode",
+    "azure",
     "azure-openai-responses",
 ];
 const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS: u64 = 16;
