@@ -12,6 +12,8 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use pi_core::now_ms;
 
+use tokio::io::{AsyncBufReadExt, BufReader};
+
 use crate::error::{SessionError, SessionResult};
 use crate::jsonl::codec::{metadata_from_header, parse_header, JsonlV4Header};
 use crate::jsonl::storage::{modified_at_ms, JsonlSessionStorage};
@@ -132,16 +134,18 @@ pub async fn list_jsonl_session_metadata(
         }
         files.sort();
         for path in files {
-            let Ok(content) = tokio::fs::read_to_string(&path).await else {
+            let Ok(file) = tokio::fs::File::open(&path).await else {
                 continue;
             };
-            let Some(first_line) = content.split('\n').next() else {
-                continue;
-            };
-            if first_line.is_empty() {
+            let mut header_line = String::new();
+            if BufReader::new(file)
+                .read_line(&mut header_line)
+                .await
+                .is_err()
+            {
                 continue;
             }
-            let Ok(header) = parse_header(first_line) else {
+            let Ok(header) = parse_header(&header_line) else {
                 continue;
             };
             let modified_at = modified_at_ms(&path).await.unwrap_or_default();
@@ -367,6 +371,27 @@ impl SessionRepo for JsonlSessionRepo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn discovery_reads_only_the_header_of_each_session() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = JsonlSessionRepo::new(root.path());
+        let options = SessionCreateOptions {
+            cwd: Some("/work".into()),
+            ..Default::default()
+        };
+        let session = repo.create(&options).await.unwrap();
+        let metadata = session.get_metadata().await.unwrap();
+        let path = metadata.get_str("path").unwrap();
+        let mut bytes = tokio::fs::read(path).await.unwrap();
+        bytes.extend([0xff, 0xfe]);
+        tokio::fs::write(path, bytes).await.unwrap();
+        assert_eq!(
+            repo.list(&Default::default()).await.unwrap()[0].id,
+            metadata.id
+        );
+        assert!(repo.open(&metadata).await.is_err());
+    }
 
     #[test]
     fn session_ids_match_the_upstream_pattern() {
