@@ -1,66 +1,51 @@
-# Port status
+# Upstream comparison and port status
 
-Rust port of [earendil-works/pi](https://github.com/earendil-works/pi), scoped
-to the SDK. [AGENTS.md](AGENTS.md) holds the conventions; [README.md](README.md)
-is the front door. Upstream TypeScript is vendored read-only at `.upstream/` and
-is the specification for everything here.
+The extraction commit reproduces all 407 tracked files from the [original Rust
+workspace](https://github.com/jhead/form/tree/675acde2d8021ae35ff6d20fec9091c02ae6e61e/pi-rs).
+The original TypeScript SDK sources match `d3ab2af96` (0.84.2-era main).
+The December 4, 2026 review covers the next 5,248 upstream commits through
+`41ceb4da7` (1.8.0-era main). [Upstream comparison](https://github.com/earendil-works/pi/compare/d3ab2af969d64997338253c9151190aa1bc33580...41ceb4da736e18d7df8b5c0eef7479a23b2cd629)
 
-## Where it stands
+## Changes in the standalone SDK
 
-The port is complete and green.
+| Area | Updates |
+| --- | --- |
+| Agent and tools | Request preparation, turn completion hooks, queue previews, consistent results for aborted tool batches, tool timing, and single-object edit arguments |
+| Models and credentials | 1,666 chat models from the verified schema-6 catalog, current thinking and input limits, rotated OAuth token persistence, account-directed Copilot enrollment, and Meta device sign-in |
+| Provider streaming | Streamed tool calls retain parse errors, SSE preserves arbitrary chunk boundaries, HTTP response hooks see rejected requests, and model adapters honor current reasoning, caching and tool capabilities |
+| Storage | JSONL discovery reads headers, new sessions become visible atomically, and SQLite discovery skips unreadable metadata while opening a specific session reports errors |
+| Telemetry | Trace context propagation and links, counters and histograms, and queries over the in-memory trace and metric store |
 
-```
-cargo test --workspace                             # 1543 passing, 0 failing
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all -- --check
-```
+See the [crate overview](README.md#crates) for the public entry points. The
+[model catalog](crates/pi-catalog/README.md) records the data revision and
+refresh procedure. Provider compatibility tests use local HTTP fixtures.
 
-| Upstream | Crate | Tests | Notes |
-|---|---|---|---|
-| `packages/ai` core types | `pi-core` | 11 | The shared contract |
-| `packages/ai` utils | `pi-http` | 213 | HTTP, SSE, retry, partial JSON, token estimation |
-| `api/transform-messages` etc. | `pi-provider-common` | 55 | Shared adapter logic |
-| `packages/ai` catalog | `pi-catalog` | 81 | 1283 models, 40 providers |
-| `packages/ai` auth | `pi-auth` | 181 | 7 OAuth flows |
-| `api/anthropic-messages` | `pi-provider-anthropic` | 82 | |
-| `api/openai-*` | `pi-provider-openai` | 132 | 4 adapters |
-| `api/google-*` | `pi-provider-google` | 89 | 2 adapters |
-| `api/mistral`, `pi-messages`, faux | `pi-provider-misc` | 87 | |
-| `packages/telemetry` | `pi-telemetry` | 23 | |
-| `packages/agent` tools | `pi-tools` | 152 | |
-| `packages/agent` sessions | `pi-session` | 102 | JSONL byte-verified |
-| `packages/agent` loop | `pi-agent` | 110 | |
-| `session-backends/sqlite-node` | `pi-session-sqlite` | 56 | Schema byte-verified |
-| `packages/protocol` | `pi-protocol` | 62 | CBOR byte-verified |
-| `packages/client` / `server` | `pi-client` / `pi-server` | 37 / 61 | Socket interop |
-| — | `pi-sdk` | 9 | Facade + end-to-end example |
+## Session compatibility
 
-Out of scope by design, because this is a library: `packages/tui`,
-`packages/coding-agent` (CLI, extensions, slash commands), `packages/evals`, and
-the release tooling.
+The Rust SDK retains format-4 JSONL, the original SQLite session schema and
+version-1 CBOR framing. Its fixtures cover JSONL bytes, SQLite migrations and
+CBOR captured from the baseline TypeScript encoder. These are the compatibility
+targets for existing SDK hosts.
 
-## Compatibility guarantees
+Upstream implemented durable execution and subsequently replaced the
+experimental harness and socket packages. Adopting those APIs would require a
+new persistence and peer protocol. See the [harness removal](https://github.com/earendil-works/pi/commit/7fd478a2e888ebc28869566f33a186303d372838)
+and [experimental server removal](https://github.com/earendil-works/pi/commit/7472cda0d).
 
-Three things are held compatible with the TypeScript implementation, each
-covered by fixture tests rather than good intentions:
+## Coverage boundaries
 
-1. **Session JSONL** — a file written by either implementation loads in the
-   other. `pi-session` re-encodes a hand-built upstream fixture and asserts
-   byte equality, and preserves unknown fields across a round trip.
-2. **The session protocol** — `pi-protocol`'s fixtures are hex captured from
-   upstream's *own* encoder run under Bun. Upstream's CBOR is deliberately not
-   RFC 8949 canonical, so this is asserted at the byte level in both directions.
-3. **The SQLite schema** — the migration SQL is a `diff`-verified copy applied
-   through the same ledger, so a TS-written database opens here and vice versa.
+Applications provide their own interface. The CLI, TUI, slash commands, extension
+host, eval runner and release tooling remain outside the Rust SDK.
 
-Two more hold by construction: every wire type uses upstream's `camelCase`
-field names, and each provider adapter asserts the full `AssistantMessageEvent`
-sequence for a recorded payload, not just the final message.
+Pi 1.x also introduced Chord services, the `pi-durable` engine, MCP and code-mode
+packages, classifier models, and transcript-level changes to system messages
+and tool definitions. The port still uses the original context with a system prompt
+and tools per request. Newer Anthropic message threads and workload-identity
+federation are separate from the existing Messages and OAuth paths.
 
 ## Not ported
 
-Deliberate omissions, each cheap to add later because the surrounding types
-already exist.
+The original port has the following additional limits.
 
 - **`bedrock-converse-stream`** — needs AWS SigV4 plus Smithy event-stream
   binary framing. `Api::BedrockConverseStream` exists in `pi-core`, so nothing
@@ -72,10 +57,8 @@ already exist.
 - **Cloudflare gateway/workers bindings**, and `compat.ts`'s legacy global API.
 - **GitHub Copilot dynamic headers** (`api/github-copilot-headers.ts`) — only
   the bearer-auth branch exists.
-- **`AgentHarness` durable operations** — every one returns
-  `HarnessNotImplemented`, because upstream's is also a scaffold
-  (`agent-harness-scaffold.test.ts`). The vocabulary is ported so
-  `pi-client`/`pi-server` can build against it.
+- **`AgentHarness` durable operations** return `HarnessNotImplemented` in the
+  retained scaffold. Use `Pi::agent()` for a working agent loop.
 - **Google safety settings, structured output, grounding** — upstream sends none
   of these; typed pass-through options exist instead of invented behaviour.
 
@@ -92,11 +75,6 @@ already exist.
 - **`HttpError::Status` discards the raw error-body text.** Two adapters format
   their user-facing message from the untouched body and keep a transport shim to
   get at it. Add `body_text: String` and delete the shims.
-- **GitHub Copilot model-policy acceptance** needs the model-id list injected
-  into `pi-auth` via `with_policy_model_ids(...)`. Upstream reads its bundled
-  catalog, which lives in `pi-catalog` here, and `pi-auth` must not depend on
-  it — so the facade should wire the two together. Login works without it; it
-  just skips policy acceptance.
 - **`validate_tool_arguments` lives in `pi-http`.** Upstream has it in
   `packages/ai`, which maps to `pi-core`. It works where it is and moving it
   would churn three crates for no behavioural gain, so it stays until a third
@@ -117,17 +95,3 @@ Recorded so a future reader does not "fix" it:
   emits `pi (<os> <arch>)`. Different strings, not a stale copy.
 - **Two `format_provider_error`.** They take different inputs — a folded
   `AiError` vs a `NormalizedProviderError`.
-
-## Refreshing the model catalog
-
-`crates/pi-catalog/data/` holds the generator's output, not a re-derivation, so
-it carries all of upstream's provider-specific corrections. To refresh:
-
-```bash
-cd .upstream && npm install --ignore-scripts
-npm --prefix packages/ai run generate-models
-# then copy packages/ai/src/providers/data/*.json into crates/pi-catalog/data/
-```
-
-See `crates/pi-catalog/README.md` for the full procedure. `.upstream/node_modules`
-is gitignored and safe to delete when not regenerating.

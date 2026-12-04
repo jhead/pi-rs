@@ -2,30 +2,30 @@
 
 Rust port of the [Pi agent harness](https://github.com/earendil-works/pi) SDK.
 
-This is a **library**, not a CLI. The upstream TUI, coding-agent CLI and eval
-harness are out of scope; what is ported is the agent runtime, the multi-provider
-LLM API, sessions, tools and the session protocol — the pieces you embed in
-another application. The intended consumer is a Swift host talking to the crate
-over FFI, which is why the public API avoids lifetimes and generics and keeps
-everything owned, `Send + Sync` and serde-serializable.
+Embed the Pi agent loop, streaming model providers, tools and session storage
+in a Rust application or a Swift host. The workspace contains 18 library crates.
+Start with `pi-sdk` for the assembled runtime.
 
-See [TODO.md](TODO.md) for the port plan and current status, and
-[AGENTS.md](AGENTS.md) for the conventions every crate follows.
-
-## Status
-
-Ported and green: `cargo test --workspace` → **1,543 passing**, clippy clean at
-`-D warnings`. See [TODO.md](TODO.md) for per-crate detail, what was
-deliberately left out (Bedrock, image generation, the Codex WebSocket
-transport), and the cleanup backlog.
+Originally extracted from [jhead/form](https://github.com/jhead/form/tree/675acde2d8021ae35ff6d20fec9091c02ae6e61e/pi-rs).
+The [upstream comparison and port status](TODO.md) track which changes from Pi
+1.8.0-era main apply to this SDK and which session formats it supports.
 
 ## Quick start
+
+Add the facade to your application's `Cargo.toml`.
+
+```toml
+[dependencies]
+pi-sdk = { git = "https://github.com/jhead/pi-rs", branch = "main" }
+```
+
+Inside a Tokio runtime with `ANTHROPIC_API_KEY` set, create an agent for your project.
 
 ```rust
 use pi_sdk::Pi;
 
 let pi = Pi::builder().with_builtin_providers().build()?;
-let model = pi.resolve_model("anthropic/claude-sonnet-4-5").await?;
+let model = pi.resolve_model("anthropic/claude-sonnet-4-6").await?;
 
 let agent = pi.agent()
     .model(model)
@@ -81,29 +81,22 @@ The SDK is written to be called from Swift. Beyond the ordinary async API:
 
 ## Compatibility
 
-Three things are held byte-compatible with the TypeScript implementation, each
-covered by fixture tests rather than left to good intentions:
-
-- **Session JSONL files** — written by either implementation, readable by both.
-- **The session protocol** — a Rust client can talk to a TypeScript server.
-  Upstream's CBOR is deliberately not RFC 8949 canonical, so the fixtures are hex
-  captured from upstream's own encoder.
-- **The SQLite schema** — a database written by either implementation opens in
-  the other.
-
-See [TODO.md](TODO.md) for the details and for what is deliberately not ported.
+The original port targeted Pi's format-4 JSONL sessions, SQLite session
+schema and version-1 CBOR socket protocol. Tests retain fixtures from the
+original TypeScript implementation for all three. Current upstream uses
+`pi-durable` and Chord. Hosts using this SDK can continue opening their
+existing sessions and connecting to version-1 peers.
 
 ## Development
 
 ```bash
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all
+cargo fmt --all -- --check
 ```
 
-The upstream TypeScript sources are vendored read-only at `.upstream/` as the
-port specification. [AGENTS.md](AGENTS.md) has the conventions — the FFI
-constraints on the public API are load-bearing, not stylistic.
+To compare sources, clone the TypeScript repository into `.upstream/`.
+[AGENTS.md](AGENTS.md) describes the wire and FFI conventions.
 
 ## License
 
