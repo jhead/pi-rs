@@ -45,11 +45,33 @@ pub fn api_key_env_vars(provider: &str) -> Option<Vec<&'static str>> {
 
     let env_var = match provider {
         "ant-ling" => "ANT_LING_API_KEY",
-        "qwen-token-plan" => "QWEN_TOKEN_PLAN_API_KEY",
-        "qwen-token-plan-cn" => "QWEN_TOKEN_PLAN_CN_API_KEY",
-        "qwen-token-plan-individual" => "QWEN_TOKEN_PLAN_API_KEY",
+        "qwen-token-plan" => {
+            return Some(vec![
+                "QWEN_TOKEN_PLAN_TEAM_API_KEY",
+                "QWEN_TOKEN_PLAN_API_KEY",
+            ])
+        }
+        "qwen-token-plan-cn" => {
+            return Some(vec![
+                "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
+                "QWEN_TOKEN_PLAN_CN_API_KEY",
+            ])
+        }
+        "qwen-token-plan-individual" => {
+            return Some(vec![
+                "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY",
+                "QWEN_TOKEN_PLAN_API_KEY",
+            ])
+        }
+        "qwen-token-plan-individual-cn" => {
+            return Some(vec![
+                "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY",
+                "QWEN_TOKEN_PLAN_CN_API_KEY",
+            ])
+        }
+        "meta" => "META_API_KEY",
         "openai" => "OPENAI_API_KEY",
-        "azure-openai-responses" => "AZURE_OPENAI_API_KEY",
+        "azure" | "azure-openai-responses" => "AZURE_OPENAI_API_KEY",
         "nvidia" => "NVIDIA_API_KEY",
         "deepseek" => "DEEPSEEK_API_KEY",
         "google" => "GEMINI_API_KEY",
@@ -172,6 +194,39 @@ mod tests {
     // The upstream tests mutate process.env; the port drives the same cases
     // through the provider-scoped overlay, which shares the lookup path and
     // does not make the suite order-dependent.
+
+    #[test]
+    fn qwen_prefers_the_plan_key_then_uses_the_shared_region_key() {
+        for (provider, plan, region) in [
+            (
+                "qwen-token-plan",
+                "QWEN_TOKEN_PLAN_TEAM_API_KEY",
+                "QWEN_TOKEN_PLAN_API_KEY",
+            ),
+            (
+                "qwen-token-plan-cn",
+                "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
+                "QWEN_TOKEN_PLAN_CN_API_KEY",
+            ),
+            (
+                "qwen-token-plan-individual",
+                "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY",
+                "QWEN_TOKEN_PLAN_API_KEY",
+            ),
+            (
+                "qwen-token-plan-individual-cn",
+                "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY",
+                "QWEN_TOKEN_PLAN_CN_API_KEY",
+            ),
+        ] {
+            assert_eq!(api_key_env_vars(provider).unwrap(), vec![plan, region]);
+            let scoped = env(&[(plan, "plan-key"), (region, "region-key")]);
+            assert_eq!(
+                get_env_api_key(provider, Some(&scoped)).as_deref(),
+                Some("plan-key")
+            );
+        }
+    }
 
     #[test]
     fn generic_github_tokens_are_not_copilot_credentials() {
