@@ -54,7 +54,7 @@ pub mod option_keys {
     pub const TOOL_CHOICE: &str = "toolChoice";
     /// `"reasoning"` to switch a Magistral-style model into reasoning mode.
     pub const PROMPT_MODE: &str = "promptMode";
-    /// `"none" | "high"` for models that take a reasoning effort instead.
+    /// `"none" | "low" | "medium" | "high" | "max"` for models that take a reasoning effort instead.
     pub const REASONING_EFFORT: &str = "reasoningEffort";
 }
 
@@ -137,17 +137,22 @@ impl ApiClient for MistralConversationsApi {
             .reasoning
             .map(|level| model.clamp_thinking_level(ModelThinkingLevel::from(level)))
             .filter(|level| *level != ModelThinkingLevel::Off);
-        let use_reasoning = model.reasoning && reasoning.is_some();
-
-        if use_reasoning && uses_prompt_mode_reasoning(model) {
-            base.provider_options
-                .insert(option_keys::PROMPT_MODE.into(), json!("reasoning"));
-        }
-        if use_reasoning && uses_reasoning_effort(model) {
-            base.provider_options.insert(
-                option_keys::REASONING_EFFORT.into(),
-                json!(map_reasoning_effort(model, reasoning.expect("checked"))),
-            );
+        if model.reasoning {
+            if let Some(map) = &model.thinking_level_map {
+                let effort = match reasoning {
+                    Some(level) => {
+                        Some(map.get(&level).and_then(Option::as_deref).unwrap_or("high"))
+                    }
+                    None => map.get(&ModelThinkingLevel::Off).and_then(Option::as_deref),
+                };
+                if let Some(effort) = effort {
+                    base.provider_options
+                        .insert(option_keys::REASONING_EFFORT.into(), json!(effort));
+                }
+            } else if reasoning.is_some() {
+                base.provider_options
+                    .insert(option_keys::PROMPT_MODE.into(), json!("reasoning"));
+            }
         }
 
         Ok(self.start(model, context, base))
@@ -163,30 +168,6 @@ pub fn mistral_provider() -> ProviderRegistration {
             .api_key("Mistral API key", &["MISTRAL_API_KEY"]),
         client: MistralConversationsApi::new().client(),
     }
-}
-
-// ---------------------------------------------------------------------------
-// Reasoning mode selection
-// ---------------------------------------------------------------------------
-
-fn uses_reasoning_effort(model: &Model) -> bool {
-    matches!(
-        model.id.as_str(),
-        "mistral-small-2603" | "mistral-small-latest" | "mistral-medium-3.5"
-    )
-}
-
-fn uses_prompt_mode_reasoning(model: &Model) -> bool {
-    model.reasoning && !uses_reasoning_effort(model)
-}
-
-fn map_reasoning_effort(model: &Model, level: ModelThinkingLevel) -> String {
-    model
-        .thinking_level_map
-        .as_ref()
-        .and_then(|map| map.get(&level))
-        .and_then(|mapped| mapped.clone())
-        .unwrap_or_else(|| "high".to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -336,7 +317,17 @@ fn build_chat_payload(
 
     let tools = context.tools();
     if !tools.is_empty() {
-        payload.insert("tools".into(), Value::Array(to_function_tools(tools)?));
+        payload.insert(
+            "tools".into(),
+            Value::Array(to_function_tools(
+                tools,
+                model
+                    .compat
+                    .as_ref()
+                    .and_then(|c| c.supports_strict_mode)
+                    .unwrap_or(false),
+            )?),
+        );
     }
     if let Some(temperature) = options.temperature {
         payload.insert("temperature".into(), json!(temperature));
@@ -374,14 +365,14 @@ fn map_tool_choice(choice: Option<&Value>) -> Option<Value> {
     Some(json!({ "type": "function", "function": { "name": name } }))
 }
 
-fn to_function_tools(tools: &[Tool]) -> Result<Vec<Value>, String> {
+fn to_function_tools(tools: &[Tool], supports_strict_mode: bool) -> Result<Vec<Value>, String> {
     tools
         .iter()
         .map(|tool| {
             // `to_function_tools` threads a plain `String` because the caller
             // folds it straight into an in-stream error message.
-            let strict =
-                resolve_json_schema_strict_sampling(tool, true).map_err(|error| error.message())?;
+            let strict = resolve_json_schema_strict_sampling(tool, supports_strict_mode)
+                .map_err(|error| error.message())?;
             Ok(json!({
                 "type": "function",
                 "function": {

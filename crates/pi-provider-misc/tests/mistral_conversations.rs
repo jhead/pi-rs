@@ -376,7 +376,11 @@ async fn normalizes_foreign_tool_call_ids_and_downgrades_images() {
 #[tokio::test]
 async fn sends_strict_tool_schemas_when_constrained_sampling_is_requested() {
     let server = sse_server("mistral_stop.sse").await;
-    let model = model(&server.uri());
+    let mut model = model(&server.uri());
+    model.compat = Some(pi_core::ModelCompat {
+        supports_strict_mode: Some(true),
+        ..Default::default()
+    });
 
     let context = Context::new(vec![Message::User(UserMessage {
         content: "Hi".into(),
@@ -418,8 +422,38 @@ async fn sends_strict_tool_schemas_when_constrained_sampling_is_requested() {
 }
 
 #[tokio::test]
+async fn strict_sampling_requires_an_opted_in_model() {
+    let server = sse_server("mistral_stop.sse").await;
+    let mut tool = Tool::no_params("lookup", "");
+    tool.constrained_sampling = Some(ConstrainedSampling::Config(
+        ConstrainedSamplingConfig::JsonSchema {
+            strict: StrictMode::Prefer,
+        },
+    ));
+    drain(
+        MistralConversationsApi::new()
+            .stream(
+                &model(&server.uri()),
+                &user_context("hi").with_tools(vec![tool]),
+                &key_options(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        wire_payload(&server).await["tools"][0]["function"]["strict"],
+        false
+    );
+}
+
+#[tokio::test]
 async fn a_tool_requiring_unsupported_strict_sampling_errors_in_the_stream() {
-    let model = model("http://127.0.0.1:1");
+    let mut model = model("http://127.0.0.1:1");
+    model.compat = Some(pi_core::ModelCompat {
+        supports_strict_mode: Some(true),
+        ..Default::default()
+    });
     let context = user_context("hi").with_tools(vec![Tool {
         name: "grammar_only".into(),
         description: "d".into(),
@@ -800,13 +834,13 @@ async fn applies_the_request_timeout() {
 // ---------------------------------------------------------------------------
 
 async fn capture_simple_payload(
-    model_id: &str,
+    level_map: Option<pi_core::model::ThinkingLevelMap>,
     reasoning: Option<ThinkingLevel>,
     mutate: impl FnOnce(&mut SimpleStreamOptions),
 ) -> Value {
     let server = sse_server("mistral_stop.sse").await;
     let mut model = model(&server.uri());
-    model.id = model_id.to_string();
+    model.thinking_level_map = level_map;
     model.reasoning = true;
 
     let mut options = SimpleStreamOptions {
@@ -829,32 +863,26 @@ async fn capture_simple_payload(
 
 #[tokio::test]
 async fn uses_reasoning_effort_for_models_that_take_it() {
-    for model_id in [
-        "mistral-small-2603",
-        "mistral-small-latest",
-        "mistral-medium-3.5",
-    ] {
-        let wire = capture_simple_payload(model_id, Some(ThinkingLevel::Medium), |_| {}).await;
-        assert_eq!(wire["reasoning_effort"], "high", "{model_id}");
-        assert!(wire.get("prompt_mode").is_none(), "{model_id}");
-    }
+    let mut map = pi_core::model::ThinkingLevelMap::new();
+    map.insert(ModelThinkingLevel::Off, Some("none".into()));
+    map.insert(ModelThinkingLevel::Medium, Some("medium".into()));
+    let wire = capture_simple_payload(Some(map.clone()), Some(ThinkingLevel::Medium), |_| {}).await;
+    assert_eq!(wire["reasoning_effort"], "medium");
+    assert!(wire.get("prompt_mode").is_none());
+    let wire = capture_simple_payload(Some(map), None, |_| {}).await;
+    assert_eq!(wire["reasoning_effort"], "none");
 }
 
 #[tokio::test]
 async fn omits_reasoning_controls_when_thinking_is_off() {
-    let wire = capture_simple_payload("mistral-small-2603", None, |_| {}).await;
+    let wire = capture_simple_payload(None, None, |_| {}).await;
     assert!(wire.get("reasoning_effort").is_none());
     assert!(wire.get("prompt_mode").is_none());
 }
 
 #[tokio::test]
 async fn uses_prompt_mode_for_magistral_reasoning_models() {
-    let wire = capture_simple_payload(
-        "magistral-medium-latest",
-        Some(ThinkingLevel::Medium),
-        |_| {},
-    )
-    .await;
+    let wire = capture_simple_payload(None, Some(ThinkingLevel::Medium), |_| {}).await;
     assert_eq!(wire["prompt_mode"], "reasoning");
     assert!(wire.get("reasoning_effort").is_none());
 }
@@ -889,7 +917,7 @@ async fn honours_an_explicit_thinking_level_map() {
 
 #[tokio::test]
 async fn uses_the_session_id_as_the_prompt_cache_key() {
-    let wire = capture_simple_payload("mistral-large-latest", None, |options| {
+    let wire = capture_simple_payload(None, None, |options| {
         options.stream.session_id = Some("session-123".into());
     })
     .await;
@@ -898,7 +926,7 @@ async fn uses_the_session_id_as_the_prompt_cache_key() {
 
 #[tokio::test]
 async fn omits_the_prompt_cache_key_when_retention_is_disabled() {
-    let wire = capture_simple_payload("mistral-large-latest", None, |options| {
+    let wire = capture_simple_payload(None, None, |options| {
         options.stream.session_id = Some("session-123".into());
         options.stream.cache_retention = Some(CacheRetention::None);
     })
