@@ -397,7 +397,12 @@ pub fn builtin_providers() -> Vec<Provider> {
             name: "Meta",
             base_url: Some("https://api.meta.ai/v1"),
             apis: &[Api::OpenAiResponses],
-            auth: || api_key("Meta Model API key", &["META_API_KEY"]),
+            auth: || {
+                api_key("Meta Model API key", &["META_API_KEY"]).with_oauth(
+                    OAuthAuthInfo::subscription("Meta (Muse subscription)")
+                        .login_label("Sign in with Meta"),
+                )
+            },
             dynamic: false,
         },
         Builtin {

@@ -13,8 +13,8 @@ use parking_lot::RwLock;
 
 use crate::http::OAuthHttp;
 use crate::oauth::{
-    AnthropicOAuth, GitHubCopilotOAuth, KimiCodingOAuth, OpenAICodexOAuth, OpenRouterOAuth,
-    RadiusOAuth, XaiOAuth,
+    AnthropicOAuth, GitHubCopilotOAuth, KimiCodingOAuth, MetaOAuth, OpenAICodexOAuth,
+    OpenRouterOAuth, RadiusOAuth, XaiOAuth,
 };
 use crate::provider_auth::OAuthFlow;
 
@@ -25,6 +25,7 @@ pub const BUILT_IN_OAUTH_PROVIDERS: &[&str] = &[
     "github-copilot",
     "openrouter",
     "kimi-coding",
+    "meta",
     "xai",
 ];
 
@@ -80,6 +81,10 @@ impl OAuthFlows {
         Arc::new(KimiCodingOAuth::new(self.http.clone()))
     }
 
+    pub fn meta(&self) -> Arc<dyn OAuthFlow> {
+        Arc::new(MetaOAuth::new(self.http.clone()))
+    }
+
     pub fn xai(&self) -> Arc<dyn OAuthFlow> {
         Arc::new(XaiOAuth::new(self.http.clone()))
     }
@@ -99,6 +104,7 @@ impl OAuthFlows {
             "github-copilot" => self.github_copilot(),
             "openrouter" => self.openrouter(),
             "kimi-coding" => self.kimi_coding(),
+            "meta" => self.meta(),
             "xai" => self.xai(),
             _ => return None,
         })
@@ -155,6 +161,7 @@ mod tests {
             flows.openai_codex(),
             flows.github_copilot(),
             flows.kimi_coding(),
+            flows.meta(),
             flows.xai(),
         ] {
             assert!(flow.is_subscription(), "{} is a subscription", flow.name());

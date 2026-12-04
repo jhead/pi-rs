@@ -83,7 +83,7 @@ pub use http::OAuthHttp;
 pub use interaction::{AuthInteraction, HeadlessAuthInteraction, LoginContext};
 pub use oauth::{
     load_oauth_flow, register_oauth_flow, unregister_oauth_flow, AnthropicOAuth,
-    GitHubCopilotOAuth, KimiCodingOAuth, OAuthFlows, OpenAICodexOAuth, OpenRouterOAuth,
+    GitHubCopilotOAuth, KimiCodingOAuth, MetaOAuth, OAuthFlows, OpenAICodexOAuth, OpenRouterOAuth,
     RadiusOAuth, XaiOAuth, BUILT_IN_OAUTH_PROVIDERS,
 };
 pub use provider_auth::{ApiKeyAuth, ApiKeyAuthInput, AuthProvider, OAuthFlow, ProviderAuth};
