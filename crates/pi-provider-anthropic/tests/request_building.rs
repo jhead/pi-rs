@@ -826,6 +826,35 @@ async fn drops_errored_assistant_turns() {
 }
 
 #[tokio::test]
+async fn error_result_images_follow_the_batch_with_an_identifying_caption() {
+    let mut context = deferred_context(vec![], vec![]);
+    let Message::ToolResult(result) = &mut context.messages[2] else {
+        unreachable!()
+    };
+    result.is_error = true;
+    result.content = vec![
+        InputContent::text("failed"),
+        InputContent::image("YWJj", "image/png"),
+        InputContent::image("ZGVm", "image/png"),
+    ];
+    let caption = format!(
+        "Images from the error result of tool call {} ({}):",
+        result.tool_call_id, result.tool_name
+    );
+    let mut vision = model("x");
+    vision.input.push(pi_core::Modality::Image);
+    let (body, _) = capture_request(&vision, &context, &options_with_key()).await;
+    let content = &body["messages"][2]["content"];
+    assert_eq!(
+        content[0]["content"],
+        "failed\n(image attached after the tool results)"
+    );
+    assert_eq!(content[1]["text"], caption);
+    assert_eq!(content[2]["source"]["data"], "YWJj");
+    assert_eq!(content[3]["source"]["data"], "ZGVm");
+}
+
+#[tokio::test]
 async fn downgrades_images_for_text_only_models() {
     let context = Context::new(vec![Message::User(UserMessage {
         content: UserContent::Blocks(vec![

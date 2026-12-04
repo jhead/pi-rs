@@ -254,14 +254,7 @@ fn convert_content_blocks(content: &[InputContent]) -> Value {
         .iter()
         .map(|block| match block {
             InputContent::Text(text) => json!({ "type": "text", "text": text.text }),
-            InputContent::Image(image) => json!({
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": image.mime_type,
-                    "data": image.data,
-                }
-            }),
+            InputContent::Image(image) => image_block(image),
         })
         .collect();
 
@@ -272,6 +265,12 @@ fn convert_content_blocks(content: &[InputContent]) -> Value {
         blocks.insert(0, json!({ "type": "text", "text": "(see attached image)" }));
     }
     Value::Array(blocks)
+}
+
+fn image_block(image: &pi_core::ImageContent) -> Value {
+    json!({ "type": "image", "source": {
+        "type": "base64", "media_type": image.mime_type, "data": image.data
+    } })
 }
 
 struct ConvertedToolResult {
@@ -299,10 +298,36 @@ fn convert_tool_result(
         }));
     }
 
-    let converted_content = convert_content_blocks(&msg.content);
+    // Anthropic requires text inside an error result. Keep the images as
+    // ordinary user blocks following every tool result in this batch.
+    let mut attachments = Vec::new();
+    let converted_content = if msg.is_error
+        && msg
+            .content
+            .iter()
+            .any(|b| matches!(b, InputContent::Image(_)))
+    {
+        const PLACEHOLDER: &str = "(image attached after the tool results)";
+        let mut text = Vec::new();
+        attachments.push(json!({"type":"text", "text":format!("Images from the error result of tool call {} ({}):", msg.tool_call_id, msg.tool_name)}));
+        for block in &msg.content {
+            match block {
+                InputContent::Text(part) => text.push(part.text.as_str()),
+                InputContent::Image(image) => {
+                    if text.last() != Some(&PLACEHOLDER) {
+                        text.push(PLACEHOLDER);
+                    }
+                    attachments.push(image_block(image));
+                }
+            }
+        }
+        Value::String(text.join("\n"))
+    } else {
+        convert_content_blocks(&msg.content)
+    };
     // Anthropic rejects tool references mixed with ordinary tool-result content,
     // so the real output is displaced into sibling blocks.
-    let sibling_content = if references.is_empty() {
+    let mut sibling_content = if references.is_empty() {
         Vec::new()
     } else {
         match &converted_content {
@@ -311,6 +336,7 @@ fn convert_tool_result(
             _ => Vec::new(),
         }
     };
+    sibling_content.extend(attachments);
     let content = if references.is_empty() {
         converted_content
     } else {
