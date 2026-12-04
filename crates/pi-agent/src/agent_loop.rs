@@ -863,8 +863,8 @@ async fn execute_prepared_tool_call(
     match outcome {
         Ok(result) => ExecutedToolCall {
             duration_ms,
+            is_error: result.is_error == Some(true),
             result,
-            is_error: false,
         },
         Err(error) => ExecutedToolCall {
             duration_ms,

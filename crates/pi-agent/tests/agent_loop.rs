@@ -1406,6 +1406,39 @@ async fn aborted_batches_account_for_every_call_without_running_skipped_tools() 
 }
 
 #[tokio::test]
+async fn structured_tool_errors_preserve_the_returned_content_and_details() {
+    let tool = fn_tool("error", empty_schema(), |_| {
+        Ok(ToolResult {
+            is_error: Some(true),
+            details: Some(json!({"retryable": true})),
+            ..ToolResult::text("busy")
+        })
+    });
+    let script = ScriptedStream::new(vec![
+        Turn::Done(tool_use_message(vec![tool_call("one", "error", json!({}))])),
+        Turn::Done(text_message("done")),
+    ]);
+    let mut run = agent_loop(
+        vec![user("start")],
+        context_with_tools(vec![tool]),
+        base_config(),
+        None,
+        script.into_stream_fn(),
+    );
+    let events = run.collect_events().await;
+    let messages = run.result().await.unwrap();
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, AgentEvent::ToolExecutionEnd { is_error: true, .. })));
+    let AgentMessage::ToolResult(result) = &messages[2] else {
+        panic!("missing tool result")
+    };
+    assert!(result.is_error);
+    assert_eq!(result.details, Some(json!({"retryable": true})));
+    assert_eq!(result.content[0].as_text().unwrap().text, "busy");
+}
+
+#[tokio::test]
 async fn unknown_tools_produce_an_error_tool_result() {
     let script = ScriptedStream::new(vec![
         Turn::Done(tool_use_message(vec![tool_call(

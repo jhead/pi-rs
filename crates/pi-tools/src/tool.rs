@@ -34,6 +34,9 @@ pub enum ToolExecutionMode {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolResult {
+    /// A tool may return structured error content instead of raising a ToolError.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_error: Option<bool>,
     /// Text or image content returned to the model.
     #[serde(default)]
     pub content: Vec<InputContent>,
@@ -87,7 +90,7 @@ impl ToolResult {
             usage: self.usage,
             added_tool_names: self.added_tool_names,
             duration_ms: None,
-            is_error: false,
+            is_error: self.is_error == Some(true),
             timestamp: pi_core::now_ms(),
         }
     }
