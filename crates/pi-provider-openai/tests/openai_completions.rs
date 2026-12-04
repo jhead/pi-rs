@@ -314,6 +314,79 @@ async fn grammar_custom_tool_input_is_re_encoded_as_json_deltas() {
 }
 
 #[tokio::test]
+async fn openrouter_replays_indexed_details_and_late_signatures() {
+    let deltas = [
+        json!({"reasoning": "think", "content":"answer", "reasoning_details":[{"type":"reasoning.text","text":"a","index":0}]}),
+        json!({"reasoning_details":[{"type":"reasoning.text","text":"b","index":0}]}),
+        json!({"reasoning_details":[{"type":"reasoning.text","signature":"opaque","index":0}]}),
+        json!({"reasoning_details":[{"type":"reasoning.text","text":"c","index":1}]}),
+    ];
+    let mut body = String::new();
+    for delta in deltas {
+        let chunk = json!({"choices":[{"delta":delta}]});
+        body.push_str(&format!("data: {chunk}\n\n"));
+    }
+    body.push_str("data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n");
+    let server = MockProvider::raw(ENDPOINT, &body, 200).await;
+    let model = model(
+        "m",
+        Api::OpenAiCompletions,
+        "openrouter",
+        &server.base_url(),
+    );
+    let stream = OpenAiCompletionsClient::new()
+        .stream(&model, &Context::default(), &options_with_key("test"))
+        .await
+        .unwrap();
+    let result = collect(stream).await;
+    assert_eq!(
+        result.sequence,
+        vec![
+            Ev::Start,
+            Ev::ThinkingStart(0),
+            Ev::ThinkingDelta(0, "think".into()),
+            Ev::TextStart(1),
+            Ev::TextDelta(1, "answer".into()),
+            Ev::ThinkingEnd(0, "think".into()),
+            Ev::TextEnd(1, "answer".into()),
+            Ev::Done("stop".into())
+        ]
+    );
+    let transcript = Context::new(vec![Message::Assistant(result.terminal)]);
+    let body = build_body_for(&model, &transcript, &options_with_key("test")).unwrap();
+    let replay = &body["messages"][0];
+    assert_eq!(
+        replay["reasoning_details"],
+        json!([
+            {"type":"reasoning.text","text":"ab","index":0,"signature":"opaque"},
+            {"type":"reasoning.text","text":"c","index":1}
+        ])
+    );
+    assert!(replay.get("reasoning").is_none());
+}
+
+#[tokio::test]
+async fn copilot_replays_opaque_reasoning_with_its_field() {
+    let chunk = json!({"choices":[{"delta":{"reasoning":"think","reasoning_opaque":"signed","content":"answer"},"finish_reason":"stop"}]});
+    let server =
+        MockProvider::raw(ENDPOINT, &format!("data: {chunk}\n\ndata: [DONE]\n\n"), 200).await;
+    let model = model(
+        "m",
+        Api::OpenAiCompletions,
+        "github-copilot",
+        &server.base_url(),
+    );
+    let stream = OpenAiCompletionsClient::new()
+        .stream(&model, &Context::default(), &options_with_key("test"))
+        .await
+        .unwrap();
+    let transcript = Context::new(vec![Message::Assistant(collect(stream).await.terminal)]);
+    let body = build_body_for(&model, &transcript, &options_with_key("test")).unwrap();
+    assert_eq!(body["messages"][0]["reasoning_opaque"], "signed");
+    assert_eq!(body["messages"][0]["reasoning"], "think");
+}
+
+#[tokio::test]
 async fn deepseek_reasoning_content_becomes_a_thinking_block() {
     let provider = MockProvider::sse(ENDPOINT, "completions_deepseek_reasoning.sse").await;
     let mut model = model(

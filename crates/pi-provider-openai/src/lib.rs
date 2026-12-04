@@ -47,6 +47,7 @@
 //! same way.
 
 pub mod compat;
+mod completions_reasoning;
 pub mod github_copilot_headers;
 pub mod openai_prompt_cache;
 pub mod options;

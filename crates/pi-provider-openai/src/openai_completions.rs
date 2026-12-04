@@ -23,6 +23,7 @@ use pi_http::HttpClient;
 use serde_json::{json, Map, Value};
 
 use crate::compat::{completions_compat, resolve_cache_retention, CompletionsCompat};
+use crate::completions_reasoning::{StreamedReasoning, FIELDS};
 use crate::github_copilot_headers::{build_copilot_dynamic_headers, has_copilot_vision_input};
 use crate::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use crate::options::{
@@ -170,9 +171,19 @@ struct StreamState {
     tool_by_stream_index: HashMap<i64, usize>,
     tool_by_id: HashMap<String, usize>,
     scratch: HashMap<usize, ToolScratch>,
-    pending_reasoning_details: HashMap<String, String>,
+    reasoning: StreamedReasoning,
     has_finish_reason: bool,
     native_finish_reason: Option<String>,
+}
+
+impl StreamState {
+    fn finish_reasoning_signature(&mut self) {
+        if let Some(index) = self.thinking_index {
+            if let AssistantContent::Thinking(thinking) = &mut self.output.content[index] {
+                thinking.thinking_signature = self.reasoning.signature();
+            }
+        }
+    }
 }
 
 async fn run_stream(
@@ -189,7 +200,7 @@ async fn run_stream(
         tool_by_stream_index: HashMap::new(),
         tool_by_id: HashMap::new(),
         scratch: HashMap::new(),
-        pending_reasoning_details: HashMap::new(),
+        reasoning: StreamedReasoning::default(),
         has_finish_reason: false,
         native_finish_reason: None,
     };
@@ -205,6 +216,7 @@ async fn run_stream(
                 .await;
         }
         Err(err) => {
+            state.finish_reasoning_signature();
             let aborted = options.request.is_aborted() || err.is_aborted();
             state.output.stop_reason = if aborted {
                 StopReason::Aborted
@@ -438,6 +450,51 @@ async fn handle_chunk(
         return Ok(());
     };
 
+    // llama.cpp uses `reasoning_content`; other OpenAI-compatible endpoints use
+    // `reasoning` or `reasoning_text`. Take the first non-empty one, because
+    // chutes.ai sends the same text in two of them.
+    let reasoning_field = FIELDS.into_iter().find(|field| {
+        delta
+            .get(*field)
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.is_empty())
+    });
+    if let Some(field) = reasoning_field {
+        let text = delta
+            .get(field)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let signature = if model.provider == "opencode-go" && field == "reasoning" {
+            "reasoning_content"
+        } else {
+            field
+        };
+        state.reasoning.field = Some(signature.to_owned());
+        let index = ensure_thinking_block(state, signature, sink).await;
+        if let AssistantContent::Thinking(thinking) = &mut state.output.content[index] {
+            thinking.thinking.push_str(&text);
+        }
+        let _ = sink
+            .send(AssistantMessageEvent::ThinkingDelta {
+                content_index: index,
+                delta: text,
+                partial: state.output.clone(),
+            })
+            .await;
+    }
+
+    if let Some(opaque) = delta["reasoning_opaque"].as_str().filter(|v| !v.is_empty()) {
+        ensure_thinking_block(state, "", sink).await;
+        state.reasoning.opaque = Some(opaque.to_owned());
+    }
+    if let Some(details) = delta["reasoning_details"].as_array() {
+        for detail in details {
+            if state.reasoning.append_detail(detail.clone()) {
+                ensure_thinking_block(state, "", sink).await;
+            }
+        }
+    }
     if let Some(content) = delta.get("content").and_then(Value::as_str) {
         if !content.is_empty() {
             let index = ensure_text_block(state, sink).await;
@@ -452,41 +509,6 @@ async fn handle_chunk(
                 })
                 .await;
         }
-    }
-
-    // llama.cpp uses `reasoning_content`; other OpenAI-compatible endpoints use
-    // `reasoning` or `reasoning_text`. Take the first non-empty one, because
-    // chutes.ai sends the same text in two of them.
-    let reasoning_field = ["reasoning_content", "reasoning", "reasoning_text"]
-        .into_iter()
-        .find(|field| {
-            delta
-                .get(*field)
-                .and_then(Value::as_str)
-                .is_some_and(|v| !v.is_empty())
-        });
-    if let Some(field) = reasoning_field {
-        let text = delta
-            .get(field)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let signature = if model.provider == "opencode-go" && field == "reasoning" {
-            "reasoning_content"
-        } else {
-            field
-        };
-        let index = ensure_thinking_block(state, signature, sink).await;
-        if let AssistantContent::Thinking(thinking) = &mut state.output.content[index] {
-            thinking.thinking.push_str(&text);
-        }
-        let _ = sink
-            .send(AssistantMessageEvent::ThinkingDelta {
-                content_index: index,
-                delta: text,
-                partial: state.output.clone(),
-            })
-            .await;
     }
 
     if let Some(tool_calls) = delta.get("tool_calls").and_then(Value::as_array) {
@@ -560,42 +582,7 @@ async fn handle_chunk(
         }
     }
 
-    // OpenRouter attaches encrypted reasoning to the tool call it belongs to.
-    if let Some(details) = delta.get("reasoning_details").and_then(Value::as_array) {
-        for detail in details {
-            let Some(id) = encrypted_reasoning_detail_id(detail) else {
-                continue;
-            };
-            let serialized = detail.to_string();
-            match state.tool_by_id.get(&id).copied() {
-                Some(index) => {
-                    if let AssistantContent::ToolCall(block) = &mut state.output.content[index] {
-                        block.thought_signature = Some(serialized);
-                    }
-                }
-                None => {
-                    state.pending_reasoning_details.insert(id, serialized);
-                }
-            }
-        }
-    }
-
     Ok(())
-}
-
-fn encrypted_reasoning_detail_id(detail: &Value) -> Option<String> {
-    let obj = detail.as_object()?;
-    if obj.get("type").and_then(Value::as_str) != Some("reasoning.encrypted") {
-        return None;
-    }
-    let id = obj
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())?;
-    obj.get("data")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())?;
-    Some(id.to_string())
 }
 
 async fn ensure_text_block(state: &mut StreamState, sink: &AssistantMessageEventSink) -> usize {
@@ -816,26 +803,14 @@ async fn ensure_tool_call_block(
         }
     }
 
-    apply_pending_reasoning_detail(state, index);
     Ok(index)
-}
-
-fn apply_pending_reasoning_detail(state: &mut StreamState, index: usize) {
-    let id = match &state.output.content[index] {
-        AssistantContent::ToolCall(block) if !block.id.is_empty() => block.id.clone(),
-        _ => return,
-    };
-    if let Some(detail) = state.pending_reasoning_details.remove(&id) {
-        if let AssistantContent::ToolCall(block) = &mut state.output.content[index] {
-            block.thought_signature = Some(detail);
-        }
-    }
 }
 
 async fn finish_blocks(
     state: &mut StreamState,
     sink: &AssistantMessageEventSink,
 ) -> Result<(), AiError> {
+    state.finish_reasoning_signature();
     for index in 0..state.output.content.len() {
         match &state.output.content[index] {
             AssistantContent::Text(text) => {
@@ -1736,6 +1711,7 @@ fn convert_assistant_message(
         .filter(|t| !t.thinking.trim().is_empty())
         .collect();
 
+    let replay = StreamedReasoning::from_message(assistant);
     if !thinking_blocks.is_empty() {
         if compat.requires_thinking_as_text {
             // Plain text, no tags — tags make models mimic them in their output.
@@ -1758,17 +1734,17 @@ fn convert_assistant_message(
             if !assistant_text.is_empty() {
                 message.insert("content".into(), json!(assistant_text));
             }
-            let mut signature = thinking_blocks[0].thinking_signature.clone();
-            if model.provider == "opencode-go" && signature.as_deref() == Some("reasoning") {
-                signature = Some("reasoning_content".to_string());
-            }
-            if let Some(signature) = signature.filter(|s| !s.is_empty()) {
+            let field = match replay.field.as_deref() {
+                Some("reasoning") if model.provider == "opencode-go" => Some("reasoning_content"),
+                other => other,
+            };
+            if let Some(signature) = field.filter(|_| replay.details().is_empty()) {
                 let joined = thinking_blocks
                     .iter()
                     .map(|b| b.thinking.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
-                message.insert(signature, json!(joined));
+                message.insert(signature.to_owned(), json!(joined));
             }
         }
     } else if !assistant_text.is_empty() {
@@ -1803,15 +1779,12 @@ fn convert_assistant_message(
             }
         }
         message.insert("tool_calls".into(), Value::Array(encoded));
+    }
 
-        let reasoning_details: Vec<Value> = tool_calls
-            .iter()
-            .filter_map(|c| c.thought_signature.as_deref())
-            .filter_map(|s| serde_json::from_str::<Value>(s).ok())
-            .collect();
-        if !reasoning_details.is_empty() {
-            message.insert("reasoning_details".into(), Value::Array(reasoning_details));
-        }
+    if !replay.details().is_empty() {
+        message.insert("reasoning_details".into(), json!(replay.details()));
+    } else if let Some(opaque) = replay.opaque {
+        message.insert("reasoning_opaque".into(), json!(opaque));
     }
 
     if compat.requires_reasoning_content_on_assistant_messages
