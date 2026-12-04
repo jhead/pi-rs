@@ -233,39 +233,23 @@ async fn filters_models_to_the_authenticated_account_picker_catalog() {
 }
 
 #[tokio::test]
-async fn retries_the_models_request_once_after_a_429() {
+async fn refresh_does_not_retry_a_throttled_model_catalog() {
     let server = MockServer::start().await;
     mount_copilot_token(&server, "copilot-token").await;
     Mock::given(method("GET"))
         .and(path("/models"))
-        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1"))
-        .up_to_n_times(1)
+        .respond_with(ResponseTemplate::new(429))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/models"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(
-                json!({ "data": [{ "id": "gpt-5", "model_picker_enabled": true }] }),
-            ),
-        )
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let refreshed = flow(&server)
+    let error = flow(&server)
         .refresh(
             &OAuthCredential::new("old", "gh-token", 0),
             AbortSignal::never(),
         )
         .await
-        .unwrap();
-
-    assert_eq!(
-        refreshed.extra.get("availableModelIds"),
-        Some(&json!(["gpt-5"]))
-    );
+        .unwrap_err();
+    assert!(error.message().contains("429"));
 }
 
 #[tokio::test]
@@ -310,11 +294,24 @@ async fn model_policies_are_accepted_during_login_when_the_host_supplies_ids() {
             .mount(&server)
             .await;
     }
-    mount_models(&server, json!({ "data": [] })).await;
+    mount_models(&server, json!({ "data": [
+        { "id": "claude-sonnet-4", "model_picker_enabled": true, "policy":{"state":"unconfigured"} },
+        { "id": "grok-code", "model_picker_enabled": true, "policy":{"state":"unconfigured"} },
+        { "id": "configured", "model_picker_enabled": true, "policy":{"state":"enabled"} },
+        { "id": "not-bundled", "model_picker_enabled": true, "policy":{"state":"unconfigured"} }
+    ] })).await;
+    for skipped in ["configured", "not-bundled"] {
+        Mock::given(method("POST"))
+            .and(path(format!("/models/{skipped}/policy")))
+            .respond_with(ResponseTemplate::new(400))
+            .expect(0)
+            .mount(&server)
+            .await;
+    }
 
     let (_interaction, ctx) = TestInteraction::new().with_text("").into_context();
     flow(&server)
-        .with_policy_model_ids(["claude-sonnet-4", "grok-code"])
+        .with_policy_model_ids(["claude-sonnet-4", "grok-code", "configured"])
         .login(&ctx)
         .await
         .unwrap();
@@ -336,9 +333,10 @@ async fn a_failing_policy_call_does_not_fail_the_login() {
     Mock::given(method("POST"))
         .and(path("/models/claude-sonnet-4/policy"))
         .respond_with(ResponseTemplate::new(403))
+        .expect(1)
         .mount(&server)
         .await;
-    mount_models(&server, json!({ "data": [] })).await;
+    mount_models(&server, json!({ "data": [{"id":"claude-sonnet-4","model_picker_enabled":true,"policy":{"state":"unconfigured"}}] })).await;
 
     let (_interaction, ctx) = TestInteraction::new().with_text("").into_context();
     let credential = flow(&server)

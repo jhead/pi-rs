@@ -40,11 +40,21 @@ pub fn load_oauth_flow(provider_id: &str) -> Option<Arc<dyn OAuthFlow>> {
 #[derive(Clone, Default)]
 pub struct OAuthFlows {
     http: OAuthHttp,
+    copilot_models: Vec<String>,
 }
 
 impl OAuthFlows {
     pub fn new(http: OAuthHttp) -> Self {
-        Self { http }
+        Self {
+            http,
+            ..Self::default()
+        }
+    }
+
+    /// Bundled chat model IDs eligible for Copilot policy activation during login.
+    pub fn with_copilot_models(mut self, models: Vec<String>) -> Self {
+        self.copilot_models = models;
+        self
     }
 
     pub fn anthropic(&self) -> Arc<dyn OAuthFlow> {
@@ -56,7 +66,10 @@ impl OAuthFlows {
     }
 
     pub fn github_copilot(&self) -> Arc<dyn OAuthFlow> {
-        Arc::new(GitHubCopilotOAuth::new(self.http.clone()))
+        Arc::new(
+            GitHubCopilotOAuth::new(self.http.clone())
+                .with_policy_model_ids(self.copilot_models.clone()),
+        )
     }
 
     pub fn openrouter(&self) -> Arc<dyn OAuthFlow> {

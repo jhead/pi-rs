@@ -137,7 +137,16 @@ impl Pi {
             format!("{provider_id} API key"),
             env_vars,
         )));
-        if let Some(flow) = pi_auth::load_oauth_flow(provider_id) {
+        let mut flows = pi_auth::OAuthFlows::default();
+        if provider_id == "github-copilot" {
+            flows = flows.with_copilot_models(
+                pi_catalog::builtin_models(provider_id)
+                    .into_iter()
+                    .map(|model| model.id)
+                    .collect(),
+            );
+        }
+        if let Some(flow) = flows.load(provider_id) {
             auth = auth.with_oauth(flow);
         }
         pi_auth::AuthProvider::new(provider_id, auth)

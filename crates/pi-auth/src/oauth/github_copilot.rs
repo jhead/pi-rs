@@ -1,6 +1,7 @@
 //! Port of `packages/ai/src/auth/oauth/github-copilot.ts` — device-code login
 //! against GitHub, then a Copilot token exchange.
 
+use std::future::Future;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -9,7 +10,7 @@ use pi_core::options::AbortSignal;
 use serde_json::{json, Value};
 
 use crate::error::AuthError;
-use crate::http::{num_field, str_field, OAuthHttp};
+use crate::http::{num_field, str_field, HttpText, OAuthHttp};
 use crate::interaction::LoginContext;
 use crate::oauth::device_code::{
     abortable_sleep, poll_device_code_flow, DeviceCodePollOptions, PollResult,
@@ -27,8 +28,7 @@ const COPILOT_HEADERS: &[(&str, &str)] = &[
     ("Copilot-Integration-Id", "vscode-chat"),
 ];
 const COPILOT_API_VERSION: &str = "2026-06-01";
-const MAX_RETRY_AFTER: Duration = Duration::from_millis(10_000);
-const DEFAULT_RETRY_AFTER: Duration = Duration::from_millis(1_000);
+const MODEL_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const INDIVIDUAL_BASE_URL: &str = "https://api.individual.githubcopilot.com";
 const EXPIRY_SKEW_MS: i64 = 5 * 60 * 1000;
 
@@ -331,7 +331,8 @@ impl GitHubCopilotOAuth {
         copilot_token: &str,
         enterprise_domain: Option<&str>,
         signal: &AbortSignal,
-    ) -> Result<Vec<String>, AuthError> {
+        retry_login: bool,
+    ) -> Result<AccountModels, AuthError> {
         let base_url = self.api_base_url(copilot_token, enterprise_domain);
         // Some Individual accounts report false for every picker flag despite
         // explicit enabled policies; limit the fallback to that endpoint.
@@ -344,24 +345,11 @@ impl GitHubCopilotOAuth {
         ];
         headers.extend_from_slice(COPILOT_HEADERS);
 
-        let request = || {
+        let response = model_request(retry_login, signal, || {
             self.http
-                .get(&url, &headers, signal, Some(Duration::from_secs(5)))
-        };
-
-        // Login-time policy updates can drain the Copilot rate-limit bucket;
-        // honor Retry-After and retry once instead of failing the login.
-        let mut response = request().await?;
-        if response.status == 429 {
-            let wait = response
-                .header("retry-after")
-                .and_then(|v| v.trim().parse::<f64>().ok())
-                .filter(|s| s.is_finite() && *s > 0.0)
-                .map(|s| Duration::from_millis((s * 1000.0) as u64).min(MAX_RETRY_AFTER))
-                .unwrap_or(DEFAULT_RETRY_AFTER);
-            abortable_sleep(wait, signal).await?;
-            response = request().await?;
-        }
+                .get(&url, &headers, signal, Some(MODEL_REQUEST_TIMEOUT))
+        })
+        .await?;
         if !response.ok() {
             return Err(AuthError::oauth(format!(
                 "{}: {}",
@@ -369,7 +357,11 @@ impl GitHubCopilotOAuth {
             )));
         }
 
-        parse_available_model_ids(&response.body, allow_policy_fallback)
+        parse_account_models(
+            &response.body,
+            allow_policy_fallback,
+            &self.policy_model_ids,
+        )
     }
 
     /// Accept the model policies that gate Claude/Grok on a Copilot account.
@@ -379,11 +371,14 @@ impl GitHubCopilotOAuth {
         &self,
         token: &str,
         enterprise_domain: Option<&str>,
+        model_ids: &[String],
         signal: &AbortSignal,
-    ) -> Result<(), AuthError> {
+    ) -> Result<Vec<String>, AuthError> {
         let base_url = self.api_base_url(token, enterprise_domain);
         let authorization = format!("Bearer {token}");
-        for model_id in &self.policy_model_ids {
+        let mut enabled = Vec::new();
+        let payload = json!({ "state": "enabled" });
+        for model_id in model_ids {
             if signal.is_aborted() {
                 return Err(AuthError::Cancelled);
             }
@@ -394,22 +389,71 @@ impl GitHubCopilotOAuth {
                 ("x-interaction-type", "chat-policy"),
             ];
             headers.extend_from_slice(COPILOT_HEADERS);
-            let result = self
-                .http
-                .post_json(&url, &json!({ "state": "enabled" }), &headers, signal, None)
-                .await;
-            if let Err(AuthError::Cancelled) = result {
-                return Err(AuthError::Cancelled);
+            let response = model_request(true, signal, || {
+                self.http.post_json(
+                    &url,
+                    &payload,
+                    &headers,
+                    signal,
+                    Some(MODEL_REQUEST_TIMEOUT),
+                )
+            })
+            .await;
+            match response {
+                Err(AuthError::Cancelled) => return Err(AuthError::Cancelled),
+                Ok(response) if response.status == 429 => break,
+                Ok(response) if response.ok() => enabled.push(model_id.clone()),
+                _ => {}
             }
         }
-        Ok(())
+        Ok(enabled)
     }
 }
 
-fn parse_available_model_ids(
+// Login gets a bounded retry budget. Background refresh never retries a throttled request.
+async fn model_request<F, Fut>(
+    retry_login: bool,
+    signal: &AbortSignal,
+    request: F,
+) -> Result<HttpText, AuthError>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = Result<HttpText, AuthError>>,
+{
+    let deadline = tokio::time::Instant::now() + MODEL_REQUEST_TIMEOUT;
+    for attempt in 0.. {
+        let response = tokio::time::timeout_at(deadline, request())
+            .await
+            .map_err(|_| AuthError::timed_out("Copilot model request timed out"))??;
+        if !retry_login || response.status != 429 || attempt == 2 {
+            return Ok(response);
+        }
+        let delay = if response.header("retry-after").is_some() {
+            let Some(ms) = pi_http::error_body::retry_after_ms(&response.headers) else {
+                return Ok(response);
+            };
+            Duration::from_millis(ms)
+        } else {
+            Duration::from_millis(500 << attempt)
+        };
+        if delay >= deadline.saturating_duration_since(tokio::time::Instant::now()) {
+            return Ok(response);
+        }
+        abortable_sleep(delay, signal).await?;
+    }
+    unreachable!()
+}
+
+struct AccountModels {
+    available: Vec<String>,
+    policy: Vec<String>,
+}
+
+fn parse_account_models(
     body: &str,
     allow_policy_fallback: bool,
-) -> Result<Vec<String>, AuthError> {
+    known_ids: &[String],
+) -> Result<AccountModels, AuthError> {
     let parsed: Value = serde_json::from_str(body)
         .map_err(|_| AuthError::oauth("Invalid Copilot models response"))?;
     let Some(data) = parsed.get("data").and_then(Value::as_array) else {
@@ -418,6 +462,7 @@ fn parse_available_model_ids(
 
     let mut picker_ids = Vec::new();
     let mut policy_enabled_ids = Vec::new();
+    let mut unconfigured = Vec::new();
     for item in data {
         let Some(id) = item.get("id").and_then(Value::as_str) else {
             continue;
@@ -434,9 +479,11 @@ fn parse_available_model_ids(
             .get("policy")
             .and_then(|p| p.get("state"))
             .and_then(Value::as_str);
-        if item.get("model_picker_enabled").and_then(Value::as_bool) == Some(true)
-            && policy_state != Some("disabled")
-        {
+        let picker = item.get("model_picker_enabled").and_then(Value::as_bool) == Some(true);
+        if policy_state == Some("unconfigured") && known_ids.iter().any(|known| known == id) {
+            unconfigured.push((id.to_string(), picker));
+        }
+        if picker && policy_state != Some("disabled") {
             picker_ids.push(id.to_string());
         }
         if policy_state == Some("enabled") {
@@ -444,10 +491,17 @@ fn parse_available_model_ids(
         }
     }
 
-    Ok(if !picker_ids.is_empty() || !allow_policy_fallback {
-        picker_ids
-    } else {
-        policy_enabled_ids
+    let fallback = picker_ids.is_empty() && allow_policy_fallback;
+    Ok(AccountModels {
+        available: if fallback {
+            policy_enabled_ids
+        } else {
+            picker_ids
+        },
+        policy: unconfigured
+            .into_iter()
+            .filter_map(|(id, picker)| (picker || fallback).then_some(id))
+            .collect(),
     })
 }
 
@@ -503,22 +557,31 @@ impl OAuthFlow for GitHubCopilotOAuth {
             .exchange_copilot_token(&github_token, enterprise_domain.as_deref(), &ctx.signal)
             .await?;
 
-        ctx.progress("Enabling models...");
-        self.enable_model_policies(
-            &credential.access,
-            enterprise_domain.as_deref(),
-            &ctx.signal,
-        )
-        .await?;
-
-        let model_ids = self
+        let mut models = self
             .fetch_available_model_ids(
                 &credential.access,
                 enterprise_domain.as_deref(),
                 &ctx.signal,
+                true,
             )
             .await?;
-        Ok(credential.with_extra("availableModelIds", json!(model_ids)))
+        if !models.policy.is_empty() {
+            ctx.progress("Enabling models...");
+            let enabled = self
+                .enable_model_policies(
+                    &credential.access,
+                    enterprise_domain.as_deref(),
+                    &models.policy,
+                    &ctx.signal,
+                )
+                .await?;
+            for id in enabled {
+                if !models.available.contains(&id) {
+                    models.available.push(id);
+                }
+            }
+        }
+        Ok(credential.with_extra("availableModelIds", json!(models.available)))
     }
 
     async fn refresh(
@@ -531,9 +594,14 @@ impl OAuthFlow for GitHubCopilotOAuth {
             .exchange_copilot_token(&credential.refresh, enterprise_domain.as_deref(), &signal)
             .await?;
         let model_ids = self
-            .fetch_available_model_ids(&refreshed.access, enterprise_domain.as_deref(), &signal)
+            .fetch_available_model_ids(
+                &refreshed.access,
+                enterprise_domain.as_deref(),
+                &signal,
+                false,
+            )
             .await?;
-        Ok(refreshed.with_extra("availableModelIds", json!(model_ids)))
+        Ok(refreshed.with_extra("availableModelIds", json!(model_ids.available)))
     }
 
     /// Derive the credential-specific proxy endpoint for each request.
@@ -625,7 +693,7 @@ mod tests {
         })
         .to_string();
         assert_eq!(
-            parse_available_model_ids(&body, true).unwrap(),
+            parse_account_models(&body, true, &[]).unwrap().available,
             vec!["picked".to_string()]
         );
     }
@@ -637,15 +705,18 @@ mod tests {
         })
         .to_string();
         assert_eq!(
-            parse_available_model_ids(&body, true).unwrap(),
+            parse_account_models(&body, true, &[]).unwrap().available,
             vec!["enabled-by-policy".to_string()]
         );
-        assert!(parse_available_model_ids(&body, false).unwrap().is_empty());
+        assert!(parse_account_models(&body, false, &[])
+            .unwrap()
+            .available
+            .is_empty());
     }
 
     #[test]
     fn a_malformed_models_response_is_an_error() {
-        assert!(parse_available_model_ids("{}", true).is_err());
-        assert!(parse_available_model_ids("not json", true).is_err());
+        assert!(parse_account_models("{}", true, &[]).is_err());
+        assert!(parse_account_models("not json", true, &[]).is_err());
     }
 }
