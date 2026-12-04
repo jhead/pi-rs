@@ -759,6 +759,25 @@ mod tests {
     // --- parse_streaming_json --------------------------------------------
 
     #[test]
+    fn final_tool_arguments_discard_incomplete_previews() {
+        let mut call = pi_core::ToolCall::new("call", "lookup");
+        let raw = r#"{"key": "value", "dangling":"#;
+        call.arguments = parse_streaming_json_object(Some(raw));
+        assert_eq!(call.arguments["key"], "value");
+        for invalid in [raw, "null", "[]", "42"] {
+            finish_tool_arguments(&mut call, invalid);
+            assert!(call.arguments.is_empty());
+            assert!(call.arguments_error.as_deref().unwrap().ends_with(invalid));
+        }
+        finish_tool_arguments(&mut call, r#"{"key":"ok"}"#);
+        assert_eq!(call.arguments["key"], "ok");
+        assert!(call.arguments_error.is_none());
+        finish_tool_arguments(&mut call, "  ");
+        assert!(call.arguments.is_empty());
+        assert!(call.arguments_error.is_none());
+    }
+
+    #[test]
     fn streaming_empty_inputs_yield_an_empty_object() {
         assert_eq!(parse_streaming_json(None), json!({}));
         assert_eq!(parse_streaming_json(Some("")), json!({}));

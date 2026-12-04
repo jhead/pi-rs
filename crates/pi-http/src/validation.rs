@@ -79,7 +79,11 @@ pub fn validate_tool_arguments(
     tool: &Tool,
     tool_call: &ToolCall,
 ) -> Result<Map<String, Value>, ToolValidationError> {
-    if let Some(error) = tool_call.arguments_error.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(error) = tool_call
+        .arguments_error
+        .as_deref()
+        .filter(|s| !s.is_empty())
+    {
         return Err(ToolValidationError::InvalidArguments {
             tool: tool.name.clone(),
             message: format!("Invalid arguments for tool \"{}\": {error}", tool_call.name),

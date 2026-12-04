@@ -260,7 +260,8 @@ async fn only_strict_tools_send_the_full_input_schema() {
         json!({
             "type": "object",
             "properties": { "value": { "type": "string" } },
-            "required": ["value"]
+            "required": ["value"],
+            "additionalProperties": false
         })
     );
     assert!(tools_of(&body)[0].get("strict").is_none());
