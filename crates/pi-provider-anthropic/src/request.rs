@@ -77,6 +77,7 @@ pub struct AnthropicCompat {
     pub supports_eager_tool_input_streaming: bool,
     pub supports_long_cache_retention: bool,
     pub send_session_affinity_headers: bool,
+    pub openrouter_affinity: bool,
     pub supports_cache_control_on_tools: bool,
     pub supports_temperature: bool,
     pub allow_empty_signature: bool,
@@ -87,6 +88,7 @@ pub struct AnthropicCompat {
 
 pub fn anthropic_compat(model: &Model) -> AnthropicCompat {
     let compat: Option<&ModelCompat> = model.compat.as_ref();
+    let is_openrouter = model.provider == "openrouter" || model.base_url.contains("openrouter.ai");
     AnthropicCompat {
         supports_eager_tool_input_streaming: compat
             .and_then(|c| c.supports_eager_tool_input_streaming)
@@ -96,7 +98,12 @@ pub fn anthropic_compat(model: &Model) -> AnthropicCompat {
             .unwrap_or(true),
         send_session_affinity_headers: compat
             .and_then(|c| c.send_session_affinity_headers)
-            .unwrap_or(false),
+            .unwrap_or(is_openrouter),
+        openrouter_affinity: compat
+            .and_then(|c| c.session_affinity_format)
+            .map_or(is_openrouter, |f| {
+                f == pi_core::SessionAffinityFormat::Openrouter
+            }),
         supports_cache_control_on_tools: compat
             .and_then(|c| c.supports_cache_control_on_tools)
             .unwrap_or(true),
@@ -783,7 +790,11 @@ pub fn build_params(
         beta_features.push(FINE_GRAINED_TOOL_STREAMING_BETA.to_string());
     }
     // Adaptive-thinking models have interleaved thinking built in.
-    if anthropic.interleaved_thinking_enabled() && !compat.force_adaptive_thinking {
+    if model.reasoning
+        && anthropic.thinking_enabled == Some(true)
+        && anthropic.interleaved_thinking_enabled()
+        && !compat.force_adaptive_thinking
+    {
         beta_features.push(INTERLEAVED_THINKING_BETA.to_string());
     }
 

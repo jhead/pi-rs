@@ -627,6 +627,17 @@ async fn sends_session_affinity_only_when_enabled() {
     assert_eq!(header(&headers, "x-session-affinity"), None);
 }
 
+#[tokio::test]
+async fn openrouter_uses_its_native_session_affinity_header() {
+    let mut model = model("x");
+    model.provider = "openrouter".into();
+    let mut options = options_with_key();
+    options.session_id = Some("session-1".into());
+    let (_, headers) = capture_request(&model, &user_context("hi"), &options).await;
+    assert_eq!(header(&headers, "x-session-id"), Some("session-1"));
+    assert_eq!(header(&headers, "x-session-affinity"), None);
+}
+
 // --- OAuth ------------------------------------------------------------------
 
 #[tokio::test]
@@ -656,7 +667,7 @@ async fn oauth_requests_carry_claude_code_identity() {
     assert_eq!(header(&headers, "user-agent"), Some("claude-cli/2.1.75"));
     let beta = header(&headers, "anthropic-beta").unwrap_or_default();
     assert!(beta.starts_with("claude-code-20250219,oauth-2025-04-20"));
-    assert!(beta.contains(INTERLEAVED_THINKING_BETA));
+    assert!(!beta.contains(INTERLEAVED_THINKING_BETA));
 }
 
 // --- message conversion -----------------------------------------------------

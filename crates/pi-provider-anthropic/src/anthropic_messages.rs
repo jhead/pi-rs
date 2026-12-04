@@ -249,11 +249,15 @@ fn build_headers(
         }
         let (retention, _) =
             cache_control_for(model, options.cache_retention, &options.request.env);
-        if anthropic_compat(model).send_session_affinity_headers
-            && retention != pi_core::CacheRetention::None
-        {
-            if let Some(session_id) = &options.session_id {
-                headers.insert("x-session-affinity".into(), session_id.clone());
+        let compat = anthropic_compat(model);
+        if compat.send_session_affinity_headers && retention != pi_core::CacheRetention::None {
+            if let Some(session_id) = options.session_id.as_ref().filter(|id| !id.is_empty()) {
+                let name = if compat.openrouter_affinity {
+                    "x-session-id"
+                } else {
+                    "x-session-affinity"
+                };
+                headers.insert(name.into(), session_id.clone());
             }
         }
     }
@@ -728,6 +732,12 @@ impl StreamState {
                     }
                     if let Some(value) = opt_token_at(usage, "cache_creation_input_tokens") {
                         self.output.usage.cache_write = value;
+                    }
+                    if let Some(value) = usage
+                        .get("cache_creation")
+                        .and_then(|c| opt_token_at(c, "ephemeral_1h_input_tokens"))
+                    {
+                        self.output.usage.cache_write_1h = Some(value);
                     }
                     // Reasoning tokens are a subset of output_tokens.
                     if let Some(thinking) = usage
