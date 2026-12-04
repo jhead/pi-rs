@@ -324,3 +324,56 @@ async fn anthropic_environment_tokens_use_bearer_auth_and_request_headers_can_su
     assert_eq!(request.headers.len(), 1);
     assert_eq!(request.headers["authorization"], None);
 }
+
+#[tokio::test]
+async fn both_azure_names_list_current_models_and_prefer_canonical_credentials() {
+    use pi_auth::{ApiKeyCredential, Credential, CredentialStore, InMemoryCredentialStore};
+    let store = Arc::new(InMemoryCredentialStore::new());
+    let old = "azure-openai-responses";
+    store
+        .set(old, Credential::ApiKey(ApiKeyCredential::new("legacy-key")))
+        .await
+        .unwrap();
+    let pi = Pi::builder()
+        .with_credentials(store.clone())
+        .build()
+        .unwrap();
+    let list =
+        |name: &str| serde_json::json!({"op":"listProviderModels", "provider":name}).to_string();
+    let canonical_list = pi.handle_json(&list("azure")).await;
+    let result: serde_json::Value = serde_json::from_str(&canonical_list).unwrap();
+    assert!(!result["result"].as_array().unwrap().is_empty());
+    assert_eq!(pi.handle_json(&list(old)).await, canonical_list);
+
+    for id in ["azure", old] {
+        assert_eq!(
+            pi.resolve_auth(id)
+                .await
+                .unwrap()
+                .unwrap()
+                .auth
+                .api_key
+                .as_deref(),
+            Some("legacy-key")
+        );
+    }
+    store
+        .set(
+            "azure",
+            Credential::ApiKey(ApiKeyCredential::new("new-key")),
+        )
+        .await
+        .unwrap();
+    for id in ["azure", old] {
+        assert_eq!(
+            pi.resolve_auth(id)
+                .await
+                .unwrap()
+                .unwrap()
+                .auth
+                .api_key
+                .as_deref(),
+            Some("new-key")
+        );
+    }
+}

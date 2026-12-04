@@ -98,16 +98,17 @@ async fn resolve_with_signal(
         .await;
     }
 
-    let stored = credentials
-        .read(&provider.id, Some(signal.clone()))
-        .await
-        .map_err(|error| match error {
-            AuthError::Cancelled => error,
-            other => AuthError::auth(format!(
-                "Credential store read failed for {}: {other}",
-                provider.id
-            )),
-        })?;
+    // Azure was renamed in the upstream catalog. Existing auth.json files use
+    // the former provider ID. Prefer the new entry even for old model references.
+    let mut store_id = match provider.id.as_str() {
+        "azure-openai-responses" => "azure",
+        id => id,
+    };
+    let mut stored = read_credential(credentials.as_ref(), store_id, &signal).await?;
+    if stored.is_none() && store_id == "azure" {
+        store_id = "azure-openai-responses";
+        stored = read_credential(credentials.as_ref(), store_id, &signal).await?;
+    }
 
     if let Some(stored) = stored {
         return match stored {
@@ -115,7 +116,7 @@ async fn resolve_with_signal(
                 Some(oauth) => {
                     resolve_stored_oauth(
                         credentials,
-                        &provider.id,
+                        store_id,
                         oauth.clone(),
                         stored,
                         signal,
@@ -157,6 +158,20 @@ async fn resolve_with_signal(
         }
         None => Ok(None),
     }
+}
+
+async fn read_credential(
+    credentials: &dyn CredentialStore,
+    id: &str,
+    signal: &AbortSignal,
+) -> Result<Option<Credential>, AuthError> {
+    credentials
+        .read(id, Some(signal.clone()))
+        .await
+        .map_err(|error| match error {
+            AuthError::Cancelled => error,
+            other => AuthError::auth(format!("Credential store read failed for {id}: {other}")),
+        })
 }
 
 /// Double-checked locking: a token inside the validity window takes the store

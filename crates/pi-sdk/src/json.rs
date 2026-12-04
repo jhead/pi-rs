@@ -88,12 +88,9 @@ impl crate::Pi {
     pub async fn handle(&self, request: Request) -> Response {
         match request {
             Request::ListModels => Response::ok(self.models()),
-            Request::ListProviderModels { provider } => Response::ok(
-                self.models()
-                    .into_iter()
-                    .filter(|m| m.provider == provider)
-                    .collect::<Vec<_>>(),
-            ),
+            Request::ListProviderModels { provider } => {
+                Response::ok(self.registry().provider_models(&provider))
+            }
             Request::ResolveModel { reference } => match self.resolve_model(&reference).await {
                 Ok(model) => Response::ok(model),
                 Err(err) => Response::error(&err),
