@@ -51,6 +51,11 @@ pub use metrics::{
 pub mod noop;
 pub mod propagation;
 pub use propagation::{SpanLink, TelemetryCarrier, TelemetryPropagation};
+pub mod store;
+pub use store::{
+    MetricQuery, StoredEvent, StoredLink, StoredMetric, StoredSpan, StoredTrace, TelemetryStore,
+    TracePage, TraceQuery,
+};
 pub mod schema;
 pub mod testing;
 

@@ -34,6 +34,8 @@ impl std::fmt::Display for AttributeScope {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TelemetryError {
+    #[error("invalid telemetry query: {message}")]
+    InvalidQuery { message: String },
     /// Two schemas in one vocabulary declare the same span name. Upstream
     /// rejects this at compile time via `UniqueTelemetrySchemas`.
     #[error("duplicate telemetry span name `{name}`")]
@@ -93,6 +95,7 @@ impl TelemetryError {
     /// depend on them.
     pub fn code(&self) -> &'static str {
         match self {
+            TelemetryError::InvalidQuery { .. } => "invalid_query",
             TelemetryError::DuplicateSpanName { .. } => "duplicate_span_name",
             TelemetryError::UnknownSpan { .. } => "unknown_span",
             TelemetryError::UnknownEvent { .. } => "unknown_event",

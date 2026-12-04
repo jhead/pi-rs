@@ -4,7 +4,13 @@
 //! reference implementation: sequential local ids and unbounded
 //! process-local storage. Create a fresh instance per test or recording scope.
 
+use crate::store::{
+    MetricQuery, StoredEvent, StoredLink, StoredMetric, StoredSpan, StoredTrace, TelemetryStore,
+    TracePage, TraceQuery,
+};
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -49,6 +55,10 @@ pub struct RecordedTelemetrySpan {
 
 #[derive(Debug)]
 struct SpanRecord {
+    started_us: u64,
+    started: Instant,
+    ended_ms: Option<f64>,
+    event_times: Vec<f64>,
     snapshot: RecordedTelemetrySpan,
     explicit_status: bool,
 }
@@ -106,6 +116,13 @@ impl State {
             ("pi-memory-trace".into(), trace),
         ]);
         self.spans.push(SpanRecord {
+            started_us: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_micros() as u64,
+            started: Instant::now(),
+            ended_ms: None,
+            event_times: Vec::new(),
             snapshot: RecordedTelemetrySpan {
                 id,
                 parent_id,
@@ -142,6 +159,8 @@ impl State {
                 record.snapshot.status = SpanStatus::Error { error };
             }
         }
+        record.ended_ms =
+            Some((record.started_us + record.started.elapsed().as_micros() as u64) as f64 / 1000.0);
         record.snapshot.settled = true;
         record.snapshot.end_sequence = Some(end_sequence);
         self.next_end_sequence += 1;
@@ -320,6 +339,9 @@ impl TelemetrySpan for InMemorySpan {
         if record.snapshot.settled {
             return;
         }
+        record
+            .event_times
+            .push(record.started.elapsed().as_micros() as f64 / 1000.0);
         record.snapshot.events.push(RecordedTelemetryEvent {
             name: name.to_string(),
             attributes,
@@ -351,5 +373,173 @@ impl TelemetrySpan for InMemorySpan {
 
     fn end(&self, outcome: SpanOutcome) {
         self.recorder.state.lock().settle(self.id, outcome);
+    }
+}
+
+fn carrier_id(c: &TelemetryCarrier) -> String {
+    format!("{}:{}", c["pi-memory-scope"], c["pi-memory-span"])
+}
+
+impl SpanRecord {
+    fn stored(&self) -> Option<StoredSpan> {
+        let ended_ms = self.ended_ms?;
+        let span = &self.snapshot;
+        Some(StoredSpan {
+            id: carrier_id(&span.context),
+            trace_id: span.context["pi-memory-trace"].clone(),
+            parent_id: span.parent_context.as_ref().map(carrier_id),
+            name: span.name.clone(),
+            started_ms: self.started_us as f64 / 1000.0,
+            ended_ms,
+            attributes: span.attributes.clone(),
+            events: span
+                .events
+                .iter()
+                .zip(&self.event_times)
+                .map(|(e, t)| StoredEvent {
+                    name: e.name.clone(),
+                    time_ms: *t,
+                    attributes: e.attributes.clone(),
+                })
+                .collect(),
+            links: span
+                .links
+                .iter()
+                .map(|link| StoredLink {
+                    trace_id: link.context["pi-memory-trace"].clone(),
+                    span_id: carrier_id(&link.context),
+                    attributes: link.attributes.clone(),
+                })
+                .collect(),
+            status: span.status.clone(),
+        })
+    }
+}
+
+fn matches_attributes(attrs: &SpanAttributes, filter: &SpanAttributes) -> bool {
+    use crate::AttributeValue::{Float, Int};
+    filter.iter().all(|(k, v)| {
+        attrs.get(k).is_some_and(|actual| match (actual, v) {
+            (Int(i), Float(f)) | (Float(f), Int(i)) => *i as f64 == *f,
+            _ => actual == v,
+        })
+    })
+}
+
+fn trace(trace_id: String, mut spans: Vec<StoredSpan>) -> StoredTrace {
+    spans.sort_by(|a, b| a.started_ms.total_cmp(&b.started_ms).then(a.id.cmp(&b.id)));
+    StoredTrace { trace_id, spans }
+}
+
+#[async_trait::async_trait]
+impl TelemetryStore for InMemoryTelemetryContext {
+    async fn get_trace(
+        &self,
+        trace_id: &str,
+    ) -> Result<Option<StoredTrace>, crate::TelemetryError> {
+        let spans: Vec<_> = self
+            .state
+            .lock()
+            .spans
+            .iter()
+            .filter(|r| r.snapshot.context["pi-memory-trace"] == trace_id)
+            .filter_map(SpanRecord::stored)
+            .collect();
+        Ok((!spans.is_empty()).then(|| trace(trace_id.to_owned(), spans)))
+    }
+
+    async fn find_traces(&self, q: TraceQuery) -> Result<TracePage, crate::TelemetryError> {
+        let limit = q.limit.unwrap_or(20);
+        if limit == 0 {
+            return Err(crate::TelemetryError::InvalidQuery {
+                message: "limit must be positive".into(),
+            });
+        }
+        // Microsecond integer keys avoid rounding a trace onto a neighboring page.
+        let after: Option<(u64, String)> = q
+            .cursor
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|_| crate::TelemetryError::InvalidQuery {
+                message: "invalid trace cursor".into(),
+            })?;
+        let mut groups = BTreeMap::<String, Vec<StoredSpan>>::new();
+        for span in self
+            .state
+            .lock()
+            .spans
+            .iter()
+            .filter_map(SpanRecord::stored)
+        {
+            groups.entry(span.trace_id.clone()).or_default().push(span);
+        }
+        let mut traces: Vec<_> = groups
+            .into_iter()
+            .map(|(id, spans)| trace(id, spans))
+            .filter(|t| {
+                let first = &t.spans[0];
+                let us = (first.started_ms * 1000.0).round() as u64;
+                q.name.as_ref().is_none_or(|name| name == &first.name)
+                    && q.start_min.is_none_or(|min| first.started_ms >= min)
+                    && q.start_max.is_none_or(|max| first.started_ms <= max)
+                    && after
+                        .as_ref()
+                        .is_none_or(|(at, id)| us < *at || (us == *at && t.trace_id > *id))
+                    && (!q.errors || t.spans.iter().any(|s| s.status.is_error()))
+                    && t.spans
+                        .iter()
+                        .any(|s| matches_attributes(&s.attributes, &q.attributes))
+            })
+            .collect();
+        traces.sort_by(|a, b| {
+            b.spans[0]
+                .started_ms
+                .total_cmp(&a.spans[0].started_ms)
+                .then(a.trace_id.cmp(&b.trace_id))
+        });
+        let cursor = if traces.len() > limit {
+            traces.truncate(limit);
+            let last = &traces[limit - 1];
+            Some(
+                serde_json::json!([
+                    (last.spans[0].started_ms * 1000.0).round() as u64,
+                    last.trace_id
+                ])
+                .to_string(),
+            )
+        } else {
+            None
+        };
+        Ok(TracePage { traces, cursor })
+    }
+
+    async fn find_metrics(
+        &self,
+        q: MetricQuery,
+    ) -> Result<Vec<StoredMetric>, crate::TelemetryError> {
+        Ok(self
+            .state
+            .lock()
+            .measurements
+            .iter()
+            .filter(|(interval, m)| {
+                m.name == q.name
+                    && q.start_min.is_none_or(|min| *interval >= min)
+                    && q.start_max.is_none_or(|max| *interval <= max)
+                    && matches_attributes(&m.attributes, &q.attributes)
+            })
+            .map(|(interval, m)| StoredMetric {
+                interval_ms: *interval,
+                name: m.name.clone(),
+                kind: m.kind,
+                unit: m.options.unit.clone(),
+                attributes: m.attributes.clone(),
+                count: 1,
+                sum: m.value,
+                min: m.value,
+                max: m.value,
+            })
+            .collect())
     }
 }
