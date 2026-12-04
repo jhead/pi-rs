@@ -31,6 +31,7 @@ use pi_http::estimate::estimate_context_tokens;
 
 const CONTEXT_SAFETY_TOKENS: i64 = 4096;
 const MIN_MAX_TOKENS: u64 = 1;
+const MIN_OUTPUT_WITH_RATIO_MARGIN: i128 = 32768;
 
 /// Tokens always left for the answer when a thinking budget shares the ceiling.
 pub const MIN_ANSWER_TOKENS: u64 = 1024;
@@ -38,7 +39,7 @@ pub const MIN_ANSWER_TOKENS: u64 = 1024;
 /// Port of `clampMaxTokensToContext`.
 ///
 /// Shrinks a requested `max_tokens` so the response still fits inside what is
-/// left of the context window, with a fixed safety margin.
+/// left of the context window, with room for tokenizer disagreement.
 pub fn clamp_max_tokens_to_context(model: &Model, context: &Context, max_tokens: u64) -> u64 {
     if model.context_window == 0 {
         return max_tokens.max(MIN_MAX_TOKENS);
@@ -46,10 +47,18 @@ pub fn clamp_max_tokens_to_context(model: &Model, context: &Context, max_tokens:
     // `context_window` is an unsigned hard limit; the estimate is signed because
     // it can ride on corrective `Usage` records. Subtract in i128 so neither the
     // widening nor an unusually large window can wrap, then clamp back down.
-    let used =
-        i128::from(estimate_context_tokens(context).tokens) + i128::from(CONTEXT_SAFETY_TOKENS);
-    let available = (i128::from(model.context_window) - used).max(i128::from(MIN_MAX_TOKENS));
-    u64::try_from(available.min(i128::from(max_tokens))).unwrap_or(MIN_MAX_TOKENS)
+    let input = i128::from(estimate_context_tokens(context).tokens);
+    let window = i128::from(model.context_window);
+    let fixed_margin = i128::from(CONTEXT_SAFETY_TOKENS);
+    // Some gateways count input up to 12% higher. Reserve 15% while there
+    // is enough room for a full response, falling back to the fixed margin.
+    let margin = fixed_margin.max((input * 15 + 99) / 100);
+    let mut room = window - input - margin;
+    if room < MIN_OUTPUT_WITH_RATIO_MARGIN {
+        room = MIN_OUTPUT_WITH_RATIO_MARGIN.min(window - input - fixed_margin);
+    }
+    room.max(i128::from(MIN_MAX_TOKENS))
+        .min(i128::from(max_tokens)) as u64
 }
 
 /// Port of `buildBaseOptions`.
@@ -239,6 +248,23 @@ mod tests {
         // 5000 - 0 - 4096 = 904 tokens left.
         assert_eq!(clamp_max_tokens_to_context(&model, &context, 8000), 904);
         assert_eq!(clamp_max_tokens_to_context(&model, &context, 100), 100);
+    }
+
+    #[test]
+    fn reserves_tokenizer_headroom_for_large_inputs() {
+        let mut model = model();
+        model.context_window = 1_048_576;
+        for (input, expected) in [(220_815, 794_638), (912_000, 32_768), (1_030_000, 14_480)] {
+            let mut last = pi_core::AssistantMessage::pending("a", "p", "m");
+            last.stop_reason = pi_core::StopReason::Stop;
+            last.usage.input = input;
+            last.usage.total_tokens = input;
+            let context = Context::new(vec![pi_core::Message::Assistant(last)]);
+            assert_eq!(
+                clamp_max_tokens_to_context(&model, &context, 943_718),
+                expected
+            );
+        }
     }
 
     #[test]
