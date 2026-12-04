@@ -10,11 +10,11 @@ The December 4, 2026 review covers the next 5,248 upstream commits through
 
 | Area | Updates |
 | --- | --- |
-| Agent and tools | Request preparation, turn completion hooks, queue previews, consistent results for aborted tool batches, tool timing, and single-object edit arguments |
-| Models and credentials | 1,666 chat models from the verified schema-6 catalog, current thinking and input limits, rotated OAuth token persistence, account-directed Copilot enrollment, and Meta device sign-in |
-| Provider streaming | Streamed tool calls retain parse errors, SSE preserves arbitrary chunk boundaries, HTTP response hooks see rejected requests, and model adapters honor current reasoning, caching and tool capabilities |
+| Agent and tools | Request preparation, turn completion hooks, queue previews, consistent results for aborted tool batches, tool timing, a standalone tool invocation API, and single-object edit arguments |
+| Models and credentials | 1,666 chat models from the verified schema-6 catalog, current thinking and input limits, rotated OAuth token persistence, account-directed Copilot enrollment, direct ChatGPT sign-in, Meta device sign-in, and credential resolution on each SDK request |
+| Provider streaming | Streamed tool calls retain parse errors, SSE preserves arbitrary chunk boundaries, Anthropic and OpenAI HTTP hooks see rejected requests, OpenRouter billed totals are preserved, and model adapters honor current reasoning, caching and tool capabilities |
 | Storage | JSONL discovery reads headers, new sessions become visible atomically, and SQLite discovery skips unreadable metadata while opening a specific session reports errors |
-| Telemetry | Trace context propagation and links, counters and histograms, and queries over the in-memory trace and metric store |
+| Telemetry | Trace context propagation and links, counters and histograms, queries over the in-memory trace and metric store, and chronological trace rendering |
 
 See the [crate overview](README.md#crates) for the public entry points. The
 [model catalog](crates/pi-catalog/README.md) records the data revision and
@@ -41,7 +41,7 @@ Pi 1.x also introduced Chord services, the `pi-durable` engine, MCP and code-mod
 packages, classifier models, and transcript-level changes to system messages
 and tool definitions. The port still uses the original context with a system prompt
 and tools per request. Newer Anthropic message threads and workload-identity
-federation are separate from the existing Messages and OAuth paths.
+federation, as well as account-specific catalog filtering, remain unported.
 
 ## Not ported
 
@@ -64,20 +64,15 @@ The original port has the following additional limits.
 
 ## Remaining work
 
-- **`pi-http` gaps the Google adapter worked around.** No form-encoded request
-  bodies (Google's OAuth token endpoint canonically wants
-  `application/x-www-form-urlencoded`; it accepts JSON, so this is risk rather
-  than breakage), and no raw byte-stream accessor beside `post_sse`. The second
-  is a real correctness gap: `@google/genai` framing also splits on `\r\r` and
-  can emit a bare un-prefixed JSON error body mid-stream, which the SSE layer
-  silently skips. Add `HttpClient::post_bytes` and rewire the Google adapter —
-  that also retires `pi-provider-misc`'s `support/http_stream.rs` shim.
+- **Google transport.** The Vertex ADC token exchange sends JSON. Google's
+  canonical request format is URL-encoded form data. The Google stream reader
+  handles SSE framing and still skips bare, unprefixed JSON error bodies.
 - **`HttpError::Status` discards the raw error-body text.** Two adapters format
   their user-facing message from the untouched body and keep a transport shim to
   get at it. Add `body_text: String` and delete the shims.
 - **`validate_tool_arguments` lives in `pi-http`.** Upstream has it in
   `packages/ai`, which maps to `pi-core`. It works where it is and moving it
-  would churn three crates for no behavioural gain, so it stays until a third
+  would churn several crates for no behavioural gain, so it stays until a third
   crate needs it.
 - **`pi-agent` depends on `pi-session`** purely to re-export `AgentMessage`. If
   the agent loop is ever wanted without the session layer, that union belongs in
