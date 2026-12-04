@@ -1,0 +1,2 @@
+# SSE fixtures exercise exact CRLF and blank-line message boundaries.
+*.sse -text whitespace=trailing-space,cr-at-eol,-blank-at-eof
