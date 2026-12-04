@@ -337,23 +337,37 @@ pub fn build_responses_body(
             params.insert("prompt_cache_key".into(), json!(key));
         }
     }
-    if cache_retention == CacheRetention::Long && compat.supports_long_cache_retention {
+    // ChatGPT access tokens on OpenAI's own endpoint accept a smaller request shape.
+    let chatgpt_sign_in = model.provider == "openai"
+        && model.base_url == "https://api.openai.com/v1"
+        && options
+            .request
+            .api_key
+            .as_deref()
+            .is_some_and(|key| !key.starts_with("sk-"));
+    if !chatgpt_sign_in
+        && cache_retention == CacheRetention::Long
+        && compat.supports_long_cache_retention
+    {
         params.insert("prompt_cache_retention".into(), json!("24h"));
     }
     // `cacheRetention: "none"` on a model that understands explicit mode turns
     // implicit prompt caching off outright rather than just skipping the key.
-    if cache_retention == CacheRetention::None && compat.supports_explicit_prompt_cache_mode {
+    if !chatgpt_sign_in
+        && cache_retention == CacheRetention::None
+        && compat.supports_explicit_prompt_cache_mode
+    {
         params.insert("prompt_cache_options".into(), json!({ "mode": "explicit" }));
     }
     params.insert("store".into(), json!(false));
 
-    if let Some(max_tokens) = options.max_tokens.filter(|m| *m > 0) {
+    if let Some(max_tokens) = options.max_tokens.filter(|m| *m > 0 && !chatgpt_sign_in) {
         params.insert(
             "max_output_tokens".into(),
             json!(max_tokens.max(OPENAI_RESPONSES_MIN_OUTPUT_TOKENS)),
         );
     }
-    if let Some(temperature) = options.temperature {
+    if let Some(temperature) = options.temperature.filter(|_| !chatgpt_sign_in) {
         params.insert("temperature".into(), json!(temperature));
     }
     if let Some(tier) = provider_opt_value(options, ProviderOptionKey::ServiceTier) {

@@ -276,9 +276,28 @@ async fn request_defaults_match_upstream() {
 }
 
 #[test]
+fn chatgpt_sign_in_omits_unsupported_fields_only_on_openai() {
+    let mut model = responses_model("https://api.openai.com/v1");
+    let mut options = options_with_key("test-oauth-token");
+    options.temperature = Some(0.5);
+    options.max_tokens = Some(100);
+    options.cache_retention = Some(CacheRetention::Long);
+    let body = build_body_for(&model, &Context::default(), &options).unwrap();
+    for key in ["temperature", "max_output_tokens", "prompt_cache_retention"] {
+        assert!(body.get(key).is_none(), "{key}");
+    }
+    assert_eq!(body["store"], false);
+    model.base_url = "https://proxy.example/v1".into();
+    let body = build_body_for(&model, &Context::default(), &options).unwrap();
+    assert_eq!(body["temperature"], 0.5);
+    assert_eq!(body["max_output_tokens"], 100);
+    assert_eq!(body["prompt_cache_retention"], "24h");
+}
+
+#[test]
 fn max_output_tokens_has_a_floor_of_16() {
     let model = responses_model("https://api.openai.com/v1");
-    let mut options = options_with_key("k");
+    let mut options = options_with_key("sk-test");
     options.max_tokens = Some(4);
     let body = build_body_for(&model, &Context::default(), &options).unwrap();
     assert_eq!(body["max_output_tokens"], 16);
@@ -332,7 +351,7 @@ fn explicit_prompt_cache_mode_turns_implicit_caching_off() {
     model.compat = Some(compat(|c| {
         c.supports_explicit_prompt_cache_mode = Some(true)
     }));
-    let mut options = options_with_key("k");
+    let mut options = options_with_key("sk-test");
     options.session_id = Some("s1".into());
     options.cache_retention = Some(CacheRetention::None);
 
@@ -349,7 +368,7 @@ fn explicit_prompt_cache_mode_turns_implicit_caching_off() {
 #[test]
 fn long_retention_sets_the_24h_flag() {
     let model = responses_model("https://api.openai.com/v1");
-    let mut options = options_with_key("k");
+    let mut options = options_with_key("sk-test");
     options.session_id = Some("s1".into());
     options.cache_retention = Some(CacheRetention::Long);
     let body = build_body_for(&model, &Context::default(), &options).unwrap();
