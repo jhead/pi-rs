@@ -61,6 +61,8 @@ pub struct AgentOptions {
     pub get_api_key: Option<Arc<dyn ApiKeyProvider>>,
     pub before_tool_call: Option<Arc<dyn BeforeToolCall>>,
     pub after_tool_call: Option<Arc<dyn AfterToolCall>>,
+    pub prepare_request: Option<Arc<dyn crate::PrepareRequest>>,
+    pub finish_turn: Option<Arc<dyn crate::FinishTurn>>,
     pub should_stop_after_turn: Option<Arc<dyn ShouldStopAfterTurn>>,
     pub prepare_next_turn: Option<Arc<dyn PrepareNextTurn>>,
     pub steering_mode: Option<QueueMode>,
@@ -472,6 +474,8 @@ impl Agent {
         config.get_api_key = options.get_api_key.clone();
         config.before_tool_call = options.before_tool_call.clone();
         config.after_tool_call = options.after_tool_call.clone();
+        config.prepare_request = options.prepare_request.clone();
+        config.finish_turn = options.finish_turn.clone();
         config.should_stop_after_turn = options.should_stop_after_turn.clone();
         config.prepare_next_turn = options.prepare_next_turn.clone();
         config.get_steering_messages = Some(Arc::new(QueueSource {

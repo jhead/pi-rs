@@ -39,9 +39,10 @@ pub use stream_fn::{default_stream_fn, resolve_stream_fn, set_default_stream_fn}
 pub use types::{
     default_execution_env, default_model, AfterToolCall, AfterToolCallContext, AfterToolCallResult,
     AgentContext, AgentEvent, AgentEventSink, AgentLoopConfig, AgentLoopTurnUpdate, AgentMessage,
-    AgentState, ApiKeyProvider, BeforeToolCall, BeforeToolCallContext, BeforeToolCallResult,
-    ContextTransform, DefaultMessageConverter, MessageConverter, MessageSource, PrepareNextTurn,
-    QueueMode, ShouldStopAfterTurn, TurnContext, DEFAULT_TOOL_EXECUTION,
+    AgentRequestUpdate, AgentState, AgentTurnDecision, ApiKeyProvider, BeforeToolCall,
+    BeforeToolCallContext, BeforeToolCallResult, ContextTransform, DefaultMessageConverter,
+    FinishTurn, MessageConverter, MessageSource, PrepareNextTurn, PrepareRequest,
+    PrepareRequestContext, QueueMode, ShouldStopAfterTurn, TurnContext, DEFAULT_TOOL_EXECUTION,
 };
 /// The tool contract lives in `pi-tools`; re-exported so embedders need only
 /// depend on `pi-agent`.

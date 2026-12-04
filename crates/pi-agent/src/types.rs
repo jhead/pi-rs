@@ -278,9 +278,54 @@ pub struct TurnContext {
 /// Replacement runtime state used before starting another provider request.
 #[derive(Debug, Clone, Default)]
 pub struct AgentLoopTurnUpdate {
+    /// Appended with normal message events before steering messages.
+    pub messages: Vec<AgentMessage>,
     pub context: Option<AgentContext>,
     pub model: Option<Model>,
     pub thinking_level: Option<ModelThinkingLevel>,
+}
+
+/// State presented immediately before a provider request.
+#[derive(Debug, Clone)]
+pub struct PrepareRequestContext {
+    pub context: AgentContext,
+    pub model: Model,
+    pub thinking_level: ModelThinkingLevel,
+}
+
+/// Optional replacements that persist for subsequent requests in this run.
+#[derive(Debug, Clone, Default)]
+pub struct AgentRequestUpdate {
+    pub context: Option<AgentContext>,
+    pub model: Option<Model>,
+    pub thinking_level: Option<ModelThinkingLevel>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase")]
+pub enum AgentTurnDecision {
+    Continue,
+    End,
+}
+
+/// Observe the completed turn before `turn_end`. Errors and aborts always end the run.
+#[async_trait]
+pub trait FinishTurn: Send + Sync + 'static {
+    async fn finish_turn(
+        &self,
+        turn: TurnContext,
+        signal: Option<AbortSignal>,
+    ) -> Option<AgentTurnDecision>;
+}
+
+/// Prepare each provider request after its selected input messages have been emitted.
+#[async_trait]
+pub trait PrepareRequest: Send + Sync + 'static {
+    async fn prepare_request(
+        &self,
+        request: PrepareRequestContext,
+        signal: Option<AbortSignal>,
+    ) -> Option<AgentRequestUpdate>;
 }
 
 /// Converts [`AgentMessage`]s to LLM-compatible [`Message`]s before each call.
@@ -336,7 +381,7 @@ pub trait ShouldStopAfterTurn: Send + Sync + 'static {
     async fn should_stop_after_turn(&self, context: TurnContext) -> bool;
 }
 
-/// Called after `turn_end`, before deciding whether another request starts.
+/// Called after `turn_end` only when a subsequent request has been selected.
 #[async_trait]
 pub trait PrepareNextTurn: Send + Sync + 'static {
     async fn prepare_next_turn(&self, context: TurnContext) -> Option<AgentLoopTurnUpdate>;
@@ -375,6 +420,8 @@ pub struct AgentLoopConfig {
     pub get_api_key: Option<Arc<dyn ApiKeyProvider>>,
     pub before_tool_call: Option<Arc<dyn BeforeToolCall>>,
     pub after_tool_call: Option<Arc<dyn AfterToolCall>>,
+    pub prepare_request: Option<Arc<dyn PrepareRequest>>,
+    pub finish_turn: Option<Arc<dyn FinishTurn>>,
     pub should_stop_after_turn: Option<Arc<dyn ShouldStopAfterTurn>>,
     pub prepare_next_turn: Option<Arc<dyn PrepareNextTurn>>,
     pub get_steering_messages: Option<Arc<dyn MessageSource>>,
@@ -392,6 +439,8 @@ impl AgentLoopConfig {
             get_api_key: None,
             before_tool_call: None,
             after_tool_call: None,
+            prepare_request: None,
+            finish_turn: None,
             should_stop_after_turn: None,
             prepare_next_turn: None,
             get_steering_messages: None,

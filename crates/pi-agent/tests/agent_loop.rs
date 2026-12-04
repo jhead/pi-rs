@@ -800,6 +800,100 @@ async fn all_parallel_tools_run_concurrently() {
     assert!(*parallel_observed.lock());
 }
 
+struct RequestLifecycle(Arc<Mutex<Vec<String>>>);
+
+#[async_trait]
+impl pi_agent::PrepareRequest for RequestLifecycle {
+    async fn prepare_request(
+        &self,
+        request: pi_agent::PrepareRequestContext,
+        _signal: Option<AbortSignal>,
+    ) -> Option<pi_agent::AgentRequestUpdate> {
+        self.0.lock().push("request".into());
+        let mut context = request.context;
+        context.system_prompt = "prepared".into();
+        Some(pi_agent::AgentRequestUpdate {
+            context: Some(context),
+            ..Default::default()
+        })
+    }
+}
+
+#[async_trait]
+impl pi_agent::FinishTurn for RequestLifecycle {
+    async fn finish_turn(
+        &self,
+        turn: TurnContext,
+        _signal: Option<AbortSignal>,
+    ) -> Option<pi_agent::AgentTurnDecision> {
+        self.0.lock().push("finish".into());
+        let AgentMessage::Assistant(message) = turn.message else {
+            panic!("expected assistant")
+        };
+        Some(if message.text() == "end" {
+            pi_agent::AgentTurnDecision::End
+        } else {
+            pi_agent::AgentTurnDecision::Continue
+        })
+    }
+}
+
+#[tokio::test]
+async fn prepare_and_finish_bracket_requests_and_only_prepare_selected_turns() {
+    for reason in [StopReason::Stop, StopReason::Error, StopReason::Aborted] {
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let hook = Arc::new(RequestLifecycle(order.clone()));
+        let mut config = base_config();
+        config.prepare_request = Some(hook.clone());
+        config.finish_turn = Some(hook);
+        let before_next = order.clone();
+        config.prepare_next_turn = Some(Arc::new(FnPrepare(move |_| {
+            before_next.lock().push("next".into());
+            Some(AgentLoopTurnUpdate {
+                messages: vec![user("added")],
+                ..Default::default()
+            })
+        })));
+        let first = if reason == StopReason::Stop {
+            Turn::Done(text_message("continue"))
+        } else {
+            Turn::Failed(assistant_message(vec![], reason))
+        };
+        let script = ScriptedStream::new(vec![first, Turn::Done(text_message("end"))]);
+        let sink_order = order.clone();
+        let messages = pi_agent::run_agent_loop(
+            vec![user("start")],
+            AgentContext::default(),
+            config,
+            Arc::new(move |event| {
+                if matches!(event, AgentEvent::TurnEnd { .. }) {
+                    sink_order.lock().push("turn_end".into());
+                }
+                Box::pin(std::future::ready(()))
+            }),
+            None,
+            script.clone().into_stream_fn(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            script.requests()[0].context.system_prompt.as_deref(),
+            Some("prepared")
+        );
+        if reason == StopReason::Stop {
+            assert_eq!(
+                *order.lock(),
+                ["request", "finish", "turn_end", "next", "request", "finish", "turn_end"]
+            );
+            assert_eq!(messages[2].role(), "user");
+            assert!(saw_user_text(&script.requests()[1].context, "added"));
+        } else {
+            assert_eq!(*order.lock(), ["request", "finish", "turn_end"]);
+            assert_eq!(script.call_count(), 1);
+        }
+    }
+}
+
 #[tokio::test]
 async fn prepare_next_turn_snapshot_applies_to_the_next_request() {
     let tool = echo_tool(Arc::new(Mutex::new(Vec::new())));

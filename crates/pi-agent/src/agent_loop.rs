@@ -26,8 +26,9 @@ use serde_json::{Map, Value};
 use crate::error::AgentError;
 use crate::types::{
     AfterToolCallContext, AgentContext, AgentEvent, AgentEventSink, AgentLoopConfig, AgentMessage,
-    AgentToolRef, BeforeToolCallContext, ToolContext, ToolExecutionMode, ToolResult,
-    ToolUpdateCallback, TurnContext,
+    AgentRequestUpdate, AgentToolRef, AgentTurnDecision, BeforeToolCallContext,
+    PrepareRequestContext, ToolContext, ToolExecutionMode, ToolResult, ToolUpdateCallback,
+    TurnContext,
 };
 
 /// A running agent loop: a channel of [`AgentEvent`]s plus the final transcript.
@@ -216,6 +217,22 @@ async fn poll_source(source: &Option<Arc<dyn crate::types::MessageSource>>) -> V
     }
 }
 
+fn apply_request_update(
+    context: &mut AgentContext,
+    config: &mut AgentLoopConfig,
+    update: AgentRequestUpdate,
+) {
+    if let Some(replacement) = update.context {
+        *context = replacement;
+    }
+    if let Some(model) = update.model {
+        config.model = model;
+    }
+    if let Some(level) = update.thinking_level {
+        config.set_thinking_level(level);
+    }
+}
+
 /// The main loop shared by the prompt and continuation entry points.
 async fn run_loop(
     initial_context: AgentContext,
@@ -227,142 +244,130 @@ async fn run_loop(
 ) -> Result<(), AgentError> {
     let mut current_context = initial_context;
     let mut config = initial_config;
-    let mut first_turn = true;
-    // The user may have typed while the previous run was still finishing.
+    let mut last_turn = None;
     let mut pending_messages = poll_source(&config.get_steering_messages).await;
 
-    // Outer loop: re-entered when follow-up messages arrive after the agent
-    // would otherwise stop.
     loop {
-        let mut has_more_tool_calls = true;
-
-        while has_more_tool_calls || !pending_messages.is_empty() {
-            if first_turn {
-                first_turn = false;
-            } else {
-                emit(AgentEvent::TurnStart).await;
-            }
-
-            if !pending_messages.is_empty() {
-                for message in std::mem::take(&mut pending_messages) {
-                    emit(AgentEvent::MessageStart {
-                        message: message.clone(),
-                    })
-                    .await;
-                    emit(AgentEvent::MessageEnd {
-                        message: message.clone(),
-                    })
-                    .await;
-                    current_context.messages.push(message.clone());
-                    new_messages.push(message);
+        let mut prepared = Vec::new();
+        if let Some(turn) = last_turn.take() {
+            if let Some(hook) = &config.prepare_next_turn {
+                if let Some(update) = hook.prepare_next_turn(turn).await {
+                    prepared = update.messages;
+                    apply_request_update(
+                        &mut current_context,
+                        &mut config,
+                        AgentRequestUpdate {
+                            context: update.context,
+                            model: update.model,
+                            thinking_level: update.thinking_level,
+                        },
+                    );
                 }
             }
-
-            let message = stream_assistant_response(
-                &mut current_context,
-                &config,
-                signal.clone(),
-                emit,
-                stream_fn,
-            )
-            .await?;
-            new_messages.push(AgentMessage::Assistant(message.clone()));
-
-            if matches!(message.stop_reason, StopReason::Error | StopReason::Aborted) {
-                emit(AgentEvent::TurnEnd {
-                    message: AgentMessage::Assistant(message),
-                    tool_results: Vec::new(),
-                })
-                .await;
-                emit(AgentEvent::AgentEnd {
-                    messages: new_messages.clone(),
-                })
-                .await;
-                return Ok(());
+            if pending_messages.is_empty() {
+                pending_messages = poll_source(&config.get_steering_messages).await;
             }
-
-            let tool_calls: Vec<ToolCall> = message.tool_calls().cloned().collect();
-            let mut tool_results: Vec<ToolResultMessage> = Vec::new();
-            has_more_tool_calls = false;
-
-            if !tool_calls.is_empty() {
-                // A "length" stop means the output was cut off by the token
-                // limit, so every tool call may carry truncated arguments. Fail
-                // them all rather than execute potentially borked calls.
-                let batch = if message.stop_reason == StopReason::Length {
-                    fail_tool_calls_from_truncated_message(&tool_calls, emit).await
-                } else {
-                    execute_tool_calls(
-                        &current_context,
-                        &message,
-                        &tool_calls,
-                        &config,
-                        signal.clone(),
-                        emit,
-                    )
-                    .await
-                };
-                tool_results.extend(batch.messages);
-                has_more_tool_calls = !batch.terminate;
-
-                for result in &tool_results {
-                    current_context
-                        .messages
-                        .push(AgentMessage::ToolResult(result.clone()));
-                    new_messages.push(AgentMessage::ToolResult(result.clone()));
-                }
-            }
-
-            emit(AgentEvent::TurnEnd {
-                message: AgentMessage::Assistant(message.clone()),
-                tool_results: tool_results.clone(),
+            emit(AgentEvent::TurnStart).await;
+        }
+        for message in prepared.into_iter().chain(pending_messages.drain(..)) {
+            emit(AgentEvent::MessageStart {
+                message: message.clone(),
             })
             .await;
-
-            let turn_context = TurnContext {
-                message: AgentMessage::Assistant(message),
-                tool_results,
+            emit(AgentEvent::MessageEnd {
+                message: message.clone(),
+            })
+            .await;
+            current_context.messages.push(message.clone());
+            new_messages.push(message);
+        }
+        if let Some(hook) = &config.prepare_request {
+            let request = PrepareRequestContext {
                 context: current_context.clone(),
-                new_messages: new_messages.clone(),
+                model: config.model.clone(),
+                thinking_level: config
+                    .stream_options
+                    .reasoning
+                    .map_or(pi_core::ModelThinkingLevel::Off, Into::into),
             };
-
-            if let Some(hook) = &config.prepare_next_turn {
-                if let Some(update) = hook.prepare_next_turn(turn_context.clone()).await {
-                    if let Some(context) = update.context {
-                        current_context = context;
-                    }
-                    if let Some(model) = update.model {
-                        config.model = model;
-                    }
-                    if let Some(level) = update.thinking_level {
-                        config.stream_options.reasoning = level.level();
-                    }
-                }
+            if let Some(update) = hook.prepare_request(request, signal.clone()).await {
+                apply_request_update(&mut current_context, &mut config, update);
             }
+        }
+        let message = stream_assistant_response(
+            &mut current_context,
+            &config,
+            signal.clone(),
+            emit,
+            stream_fn,
+        )
+        .await?;
+        new_messages.push(AgentMessage::Assistant(message.clone()));
 
-            if let Some(hook) = &config.should_stop_after_turn {
-                // Re-snapshot the context: prepare_next_turn may have replaced it.
-                let mut stop_context = turn_context;
-                stop_context.context = current_context.clone();
-                if hook.should_stop_after_turn(stop_context).await {
-                    emit(AgentEvent::AgentEnd {
-                        messages: new_messages.clone(),
-                    })
-                    .await;
-                    return Ok(());
-                }
+        let hard_exit = matches!(message.stop_reason, StopReason::Error | StopReason::Aborted);
+        let tool_calls: Vec<ToolCall> = message.tool_calls().cloned().collect();
+        let mut tool_results: Vec<ToolResultMessage> = Vec::new();
+        let mut has_more_tool_calls = false;
+
+        if !hard_exit && !tool_calls.is_empty() {
+            // A "length" stop means the output was cut off by the token
+            // limit, so every tool call may carry truncated arguments. Fail
+            // them all rather than execute potentially borked calls.
+            let batch = if message.stop_reason == StopReason::Length {
+                fail_tool_calls_from_truncated_message(&tool_calls, emit).await
+            } else {
+                execute_tool_calls(
+                    &current_context,
+                    &message,
+                    &tool_calls,
+                    &config,
+                    signal.clone(),
+                    emit,
+                )
+                .await
+            };
+            tool_results.extend(batch.messages);
+            has_more_tool_calls = !batch.terminate;
+
+            for result in &tool_results {
+                current_context
+                    .messages
+                    .push(AgentMessage::ToolResult(result.clone()));
+                new_messages.push(AgentMessage::ToolResult(result.clone()));
             }
-
-            pending_messages = poll_source(&config.get_steering_messages).await;
         }
 
-        // The agent would stop here. Check for follow-up messages.
-        let follow_ups = poll_source(&config.get_follow_up_messages).await;
-        if !follow_ups.is_empty() {
-            pending_messages = follow_ups;
-            continue;
+        let turn = TurnContext {
+            message: AgentMessage::Assistant(message),
+            tool_results,
+            context: current_context.clone(),
+            new_messages: new_messages.clone(),
+        };
+        let decision = match &config.finish_turn {
+            Some(hook) => hook.finish_turn(turn.clone(), signal.clone()).await,
+            None => None,
+        };
+        emit(AgentEvent::TurnEnd {
+            message: turn.message.clone(),
+            tool_results: turn.tool_results.clone(),
+        })
+        .await;
+        if hard_exit || decision == Some(AgentTurnDecision::End) {
+            break;
         }
-        break;
+        if let Some(hook) = &config.should_stop_after_turn {
+            if hook.should_stop_after_turn(turn.clone()).await {
+                break;
+            }
+        }
+        last_turn = Some(turn);
+        pending_messages = poll_source(&config.get_steering_messages).await;
+        if !has_more_tool_calls && pending_messages.is_empty() {
+            pending_messages = poll_source(&config.get_follow_up_messages).await;
+            if pending_messages.is_empty() && decision != Some(AgentTurnDecision::Continue) {
+                break;
+            }
+        }
     }
 
     emit(AgentEvent::AgentEnd {
