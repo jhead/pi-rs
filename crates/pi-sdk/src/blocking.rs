@@ -13,7 +13,7 @@
 //! # fn main() -> Result<(), pi_sdk::SdkError> {
 //! let rt = Runtime::new()?;
 //! let pi = Pi::builder().with_builtin_providers().build()?;
-//! let model = rt.block_on(pi.resolve_model("anthropic/claude-sonnet-4-5"))?;
+//! let model = rt.block_on(pi.resolve_model("anthropic/claude-sonnet-4-6"))?;
 //! # Ok(())
 //! # }
 //! ```

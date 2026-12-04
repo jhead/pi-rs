@@ -361,7 +361,7 @@ fn adapters_are_registered_replaced_and_removed_by_api_id() {
 fn a_bound_adapter_is_exposed_as_a_stream_fn() {
     let registry = ModelRegistry::with_builtins();
     registry.register_api(FakeApi::boxed("anthropic-messages"));
-    let model = registry.find_model("anthropic/claude-sonnet-4-5").unwrap();
+    let model = registry.find_model("anthropic/claude-sonnet-4-6").unwrap();
     assert!(registry.stream_fn_for_model(&model).is_ok());
 
     let unbound = registry.find_model("google/gemini-2.5-pro").unwrap();
@@ -374,10 +374,10 @@ fn a_bound_adapter_is_exposed_as_a_stream_fn() {
 fn resolves_a_canonical_provider_slash_model_reference() {
     let registry = ModelRegistry::with_builtins();
     let model = registry
-        .resolve_model("anthropic/claude-sonnet-4-5")
+        .resolve_model("anthropic/claude-sonnet-4-6")
         .expect("resolved");
     assert_eq!(model.provider, "anthropic");
-    assert_eq!(model.id, "claude-sonnet-4-5");
+    assert_eq!(model.id, "claude-sonnet-4-6");
     assert_eq!(model.api, Api::AnthropicMessages);
 }
 
@@ -385,9 +385,9 @@ fn resolves_a_canonical_provider_slash_model_reference() {
 fn reference_resolution_is_case_insensitive_and_trims() {
     let registry = ModelRegistry::with_builtins();
     let model = registry
-        .resolve_model("  Anthropic/Claude-Sonnet-4-5  ")
+        .resolve_model("  Anthropic/Claude-Sonnet-4-6  ")
         .expect("resolved");
-    assert_eq!(model.id, "claude-sonnet-4-5");
+    assert_eq!(model.id, "claude-sonnet-4-6");
 }
 
 /// Model ids may themselves contain slashes. The canonical `provider/id` match
@@ -409,10 +409,10 @@ fn resolves_model_ids_that_contain_slashes() {
     assert_eq!(bare.provider, "openrouter");
 
     let together = registry
-        .resolve_model("together/moonshotai/Kimi-K2.6")
+        .resolve_model("together/moonshotai/Kimi-K3")
         .expect("together");
     assert_eq!(together.provider, "together");
-    assert_eq!(together.id, "moonshotai/Kimi-K2.6");
+    assert_eq!(together.id, "moonshotai/Kimi-K3");
 }
 
 #[test]
@@ -475,7 +475,7 @@ fn unmatched_and_empty_references_are_rejected() {
     assert!(registry.resolve_model("").is_err());
     assert!(registry.resolve_model("   ").is_err());
     assert!(registry.resolve_model("anthropic/").is_err());
-    assert!(registry.resolve_model("/claude-sonnet-4-5").is_err());
+    assert!(registry.resolve_model("/claude-sonnet-4-6").is_err());
 }
 
 // ---- filtering -----------------------------------------------------------
@@ -521,7 +521,7 @@ fn filters_by_capability_and_thresholds() {
     );
     assert!(!max_thinkers.is_empty());
     assert!(max_thinkers.iter().any(|m| m.id == "claude-opus-5"));
-    assert!(!max_thinkers.iter().any(|m| m.id == "claude-sonnet-4-5"));
+    assert!(!max_thinkers.iter().any(|m| m.id == "claude-haiku-4-5"));
 
     let cheap = registry.list_models(&ModelFilter::new().provider("openai").max_input_cost(1.0));
     assert!(cheap.iter().all(|m| m.cost.rates.input <= 1.0));
@@ -576,15 +576,13 @@ fn builtins_register_every_provider_with_its_models() {
         registry.model_count()
     );
 
-    // Static providers list models immediately; Radius is purely dynamic.
+    // The upstream baseline includes Radius models before the first account refresh.
     for provider in providers {
         let models = registry.provider_models(&provider.id);
         if provider.id == "radius" {
-            assert!(models.is_empty(), "radius should ship no static models");
             assert!(provider.dynamic);
-        } else {
-            assert!(!models.is_empty(), "{} has no models", provider.id);
         }
+        assert!(!models.is_empty(), "{} has no models", provider.id);
         assert!(models.iter().all(|m| m.provider == provider.id));
     }
 }
@@ -696,7 +694,7 @@ fn applies_request_wide_pricing_tiers_above_the_threshold() {
 /// Anthropic bills 1h cache writes at 2x the base input rate.
 #[test]
 fn long_cache_writes_are_billed_at_twice_the_input_rate() {
-    let mut model = test_model("anthropic", "claude-sonnet-4-5");
+    let mut model = test_model("anthropic", "claude-sonnet-4-6");
     model.cost = ModelCost {
         rates: ModelCostRates {
             input: 3.0,
@@ -858,7 +856,7 @@ fn the_registry_is_shareable_across_threads() {
                     .with_models(vec![model_with_api(&id, "m", Api::OpenAiCompletions)]),
             );
             registry.register_api(FakeApi::boxed("openai-completions"));
-            assert!(registry.find_model("anthropic/claude-sonnet-4-5").is_some());
+            assert!(registry.find_model("anthropic/claude-sonnet-4-6").is_some());
             assert!(registry.resolve_model(&format!("{id}/m")).is_ok());
         }));
     }
@@ -869,5 +867,21 @@ fn the_registry_is_shareable_across_threads() {
     assert_eq!(
         registry.providers().len(),
         pi_catalog::builtin_providers().len() + 8
+    );
+}
+
+#[test]
+fn legacy_azure_references_resolve_to_the_current_catalog() {
+    let registry = ModelRegistry::with_builtins();
+    let model = registry.get_model("azure", "gpt-4o").unwrap();
+    assert_eq!(
+        registry
+            .resolve_model("azure-openai-responses/gpt-4o")
+            .unwrap(),
+        model
+    );
+    assert_eq!(
+        pi_catalog::builtin_model("azure-openai-responses", "gpt-4o").unwrap(),
+        model
     );
 }

@@ -62,8 +62,8 @@ fn anthropic_fable_5_includes_xhigh_and_max_but_not_off() {
 }
 
 #[test]
-fn claude_sonnet_4_5_has_neither_xhigh_nor_max() {
-    let l = levels("anthropic", "claude-sonnet-4-5");
+fn claude_haiku_4_5_has_neither_xhigh_nor_max() {
+    let l = levels("anthropic", "claude-haiku-4-5");
     assert!(!l.contains(&L::Xhigh));
     assert!(!l.contains(&L::Max));
 }
@@ -71,8 +71,8 @@ fn claude_sonnet_4_5_has_neither_xhigh_nor_max() {
 #[test]
 fn openai_codex_models_include_xhigh() {
     for id in [
-        "gpt-5.4",
-        "gpt-5.5",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
         "gpt-5.6-sol",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
@@ -112,24 +112,24 @@ fn openrouter_gpt_5_5_pro_is_medium_high_xhigh_only() {
 }
 
 #[test]
-fn deepseek_v4_flash_on_deepseek_is_off_low_high_max() {
+fn deepseek_flash_on_deepseek_is_off_low_high_max() {
     assert_eq!(
-        levels("deepseek", "deepseek-v4-flash"),
+        levels("deepseek", "deepseek-flash"),
         vec![L::Off, L::Low, L::High, L::Max]
     );
 }
 
 #[test]
-fn deepseek_v4_flash_on_opencode_go_is_off_high_max() {
+fn deepseek_v4_pro_on_opencode_go_is_off_high_max() {
     assert_eq!(
-        levels("opencode-go", "deepseek-v4-flash"),
+        levels("opencode-go", "deepseek-v4-pro"),
         vec![L::Off, L::High, L::Max]
     );
 }
 
 #[test]
-fn opencode_go_kimi_k2_6_is_off_high_only() {
-    assert_eq!(levels("opencode-go", "kimi-k2.6"), vec![L::Off, L::High]);
+fn opencode_go_kimi_k3_is_max_only() {
+    assert_eq!(levels("opencode-go", "kimi-k3"), vec![L::Max]);
 }
 
 #[test]

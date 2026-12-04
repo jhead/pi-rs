@@ -109,7 +109,7 @@ mod tests {
     async fn resolves_a_model_over_the_json_boundary() {
         let pi = crate::Pi::builder().build().unwrap();
         let out = pi
-            .handle_json(r#"{"op":"resolveModel","reference":"anthropic/claude-sonnet-4-5"}"#)
+            .handle_json(r#"{"op":"resolveModel","reference":"anthropic/claude-sonnet-4-6"}"#)
             .await;
         let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(parsed["status"], "ok");

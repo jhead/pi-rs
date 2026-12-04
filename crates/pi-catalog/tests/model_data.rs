@@ -111,12 +111,12 @@ fn provider_descriptors_declare_every_api_their_models_use() {
 
 #[test]
 fn known_anthropic_model_has_the_right_api_provider_and_window() {
-    let model = builtin_model("anthropic", "claude-sonnet-4-5").expect("claude-sonnet-4-5");
+    let model = builtin_model("anthropic", "claude-sonnet-4-6").expect("claude-sonnet-4-6");
     assert_eq!(model.api, Api::AnthropicMessages);
     assert_eq!(model.provider, "anthropic");
     assert_eq!(model.base_url, "https://api.anthropic.com");
     assert_eq!(model.context_window, 1_000_000);
-    assert_eq!(model.max_tokens, 64_000);
+    assert_eq!(model.max_tokens, 128_000);
     assert!(model.reasoning);
     assert!(model.supports_images());
     assert_eq!(model.cost.rates.input, 3.0);
@@ -221,20 +221,20 @@ fn kimi_coding_uses_api_equivalent_implied_pricing() {
 
 /// Port of `together-models.test.ts`.
 #[test]
-fn together_registers_kimi_k26_on_openai_completions() {
-    let model = builtin_model("together", "moonshotai/Kimi-K2.6").expect("Kimi-K2.6");
+fn together_registers_kimi_k3_on_openai_completions() {
+    let model = builtin_model("together", "moonshotai/Kimi-K3").expect("Kimi-K3");
     assert_eq!(model.api, Api::OpenAiCompletions);
     assert_eq!(model.base_url, "https://api.together.ai/v1");
     assert!(model.reasoning);
-    assert_eq!(model.context_window, 262_144);
-    assert_eq!(model.max_tokens, 131_000);
+    assert_eq!(model.context_window, 1_048_576);
+    assert_eq!(model.max_tokens, 1_048_576);
     assert_eq!(model.input, vec![Modality::Text, Modality::Image]);
-    assert_eq!(model.cost.rates.input, 1.2);
-    assert_eq!(model.cost.rates.output, 4.5);
+    assert_eq!(model.cost.rates.input, 3.0);
+    assert_eq!(model.cost.rates.output, 15.0);
 
     let compat = model.compat.expect("compat");
     assert_eq!(compat.supports_store, Some(false));
-    assert_eq!(compat.supports_developer_role, Some(false));
+    assert_eq!(compat.supports_developer_role, None);
     assert_eq!(compat.supports_reasoning_effort, Some(false));
     assert_eq!(
         compat.max_tokens_field,
@@ -271,7 +271,7 @@ fn baseten_registers_glm_52_as_a_reasoning_model() {
 
 /// Port of `openrouter-cache-control-models.test.ts`.
 #[test]
-fn openrouter_anthropic_latest_models_enable_cache_control() {
+fn openrouter_anthropic_latest_models_use_native_messages() {
     for id in [
         "~anthropic/claude-fable-latest",
         "~anthropic/claude-haiku-latest",
@@ -279,11 +279,7 @@ fn openrouter_anthropic_latest_models_enable_cache_control() {
         "~anthropic/claude-sonnet-latest",
     ] {
         let model = builtin_model("openrouter", id).unwrap_or_else(|| panic!("{id}"));
-        assert_eq!(
-            model.compat.and_then(|c| c.cache_control_format).as_deref(),
-            Some("anthropic"),
-            "{id}"
-        );
+        assert_eq!(model.api, Api::AnthropicMessages, "{id}");
     }
 }
 
@@ -301,18 +297,25 @@ fn bedrock_exposes_claude_opus_5_through_an_inference_profile_only() {
 
 /// Port of `xiaomi-models.test.ts`.
 #[test]
-fn xiaomi_token_plans_omit_api_billing_only_models() {
-    for id in ["mimo-v2-flash", "mimo-v2-omni"] {
-        assert!(builtin_model("xiaomi", id).is_some(), "xiaomi/{id}");
-    }
+fn xiaomi_and_token_plans_offer_the_current_mimo_models() {
     for provider in [
+        "xiaomi",
         "xiaomi-token-plan-cn",
         "xiaomi-token-plan-ams",
         "xiaomi-token-plan-sgp",
     ] {
-        let ids: Vec<String> = builtin_models(provider).into_iter().map(|m| m.id).collect();
-        assert!(!ids.contains(&"mimo-v2-flash".to_string()), "{provider}");
-        assert!(!ids.contains(&"mimo-v2-omni".to_string()), "{provider}");
+        for retired in ["mimo-v2-flash", "mimo-v2-omni", "mimo-v2-pro"] {
+            assert!(
+                builtin_model(provider, retired).is_none(),
+                "{provider}/{retired}"
+            );
+        }
+        for current in ["mimo-v2.6-flash", "mimo-v2.6-pro"] {
+            assert!(
+                builtin_model(provider, current).is_some(),
+                "{provider}/{current}"
+            );
+        }
     }
 }
 
@@ -370,10 +373,18 @@ fn openai_grammar_tools_binds_to_its_field() {
 
 #[test]
 fn manifest_metadata_is_available() {
-    assert!(builtin_model_data_schema_version() > 0);
+    assert_eq!(builtin_model_data_schema_version(), 6);
     let generated_at = builtin_model_data_generated_at().expect("generatedAt");
-    assert!(
-        generated_at.starts_with("20"),
-        "unexpected generatedAt {generated_at}"
+    // The pinned release artifact has no timestamp. Upstream uses a fixed stamp.
+    assert_eq!(generated_at, "1970-01-01T00:00:00.000Z");
+}
+
+#[test]
+fn catalog_preserves_input_limits_and_cache_lifetimes() {
+    let model = builtin_model("anthropic", "claude-sonnet-4-6").unwrap();
+    assert_eq!(model.prompt_cache.unwrap().long, Some(3600.0));
+    assert_eq!(
+        model.input_limits.unwrap().max_request_bytes,
+        Some(33_554_432)
     );
 }

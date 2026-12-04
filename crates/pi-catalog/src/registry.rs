@@ -180,6 +180,15 @@ struct Inner {
     apis: HashMap<String, ApiClientRef>,
 }
 
+impl Inner {
+    fn provider(&self, id: &str) -> Option<&Provider> {
+        self.providers.get(id).or_else(|| {
+            self.providers
+                .get(crate::model_catalog::canonical_provider_id(id))
+        })
+    }
+}
+
 /// Runtime collection of providers, models and api adapters.
 #[derive(Default)]
 pub struct ModelRegistry {
@@ -303,7 +312,7 @@ impl ModelRegistry {
     }
 
     pub fn provider(&self, id: &str) -> Option<Provider> {
-        self.inner.read().providers.get(id).cloned()
+        self.inner.read().provider(id).cloned()
     }
 
     pub fn provider_ids(&self) -> Vec<String> {
@@ -331,8 +340,7 @@ impl ModelRegistry {
     pub fn provider_models(&self, provider: &str) -> Vec<Model> {
         self.inner
             .read()
-            .providers
-            .get(provider)
+            .provider(provider)
             .map(|p| p.models.clone())
             .unwrap_or_default()
     }
@@ -350,8 +358,7 @@ impl ModelRegistry {
     pub fn get_model(&self, provider: &str, id: &str) -> Option<Model> {
         self.inner
             .read()
-            .providers
-            .get(provider)?
+            .provider(provider)?
             .models
             .iter()
             .find(|model| model.id == id)
@@ -363,8 +370,7 @@ impl ModelRegistry {
     pub fn require_model(&self, provider: &str, id: &str) -> Result<Model, CatalogError> {
         let inner = self.inner.read();
         let entry = inner
-            .providers
-            .get(provider)
+            .provider(provider)
             .ok_or_else(|| CatalogError::UnknownProvider {
                 provider: provider.to_string(),
             })?;
@@ -510,6 +516,13 @@ impl ModelRegistry {
         if let Some((provider, model_id)) = trimmed.split_once('/') {
             let (provider, model_id) = (provider.trim(), model_id.trim());
             if !provider.is_empty() && !model_id.is_empty() {
+                let provider = if provider.eq_ignore_ascii_case("azure-openai-responses")
+                    && !inner.providers.contains_key("azure-openai-responses")
+                {
+                    "azure"
+                } else {
+                    provider
+                };
                 let matches: Vec<&Model> = all()
                     .filter(|m| {
                         m.provider.eq_ignore_ascii_case(provider)

@@ -7,10 +7,10 @@ Port of `packages/ai/src/{models,models-store,model-catalog}.ts` and
 
 | | |
 |---|---|
-| Embedded models | **1283** across **39** provider shards |
-| Built-in providers | **40** (39 with static catalogs + `radius`, which is purely dynamic) |
-| Data schema version | 3 |
-| Generated at | 2026-08-17T01:17:41Z |
+| Embedded models | **1,666** across **42** provider shards |
+| Built-in providers | **42** with chat models |
+| Data schema version | 6 |
+| Catalog revision | `sha256-b7931392251e02041c4bfcdd20ef30147a123104a3ec553a446a13f1b0c125a2` |
 
 ## What this crate does
 
@@ -38,7 +38,7 @@ let registry = ModelRegistry::with_builtins();
 registry.register_api(Arc::new(AnthropicMessagesApi::new(http)));  // keyed by ApiClient::api()
 registry.register_api(Arc::new(OpenAiResponsesApi::new(http)));
 
-let model = registry.find_model("anthropic/claude-sonnet-4-5").unwrap();
+let model = registry.find_model("anthropic/claude-sonnet-4-6").unwrap();
 let client = registry.client_for_model(&model)?;
 ```
 
@@ -53,25 +53,24 @@ can be shared as `Arc<ModelRegistry>` and mutated from any thread.
 
 ## Refreshing the model data
 
-The per-provider catalogs are **not** hand-maintained and must not be edited by
-hand. Upstream generates them with `packages/ai/scripts/generate-models.ts`,
-which fetches `https://models.dev/api.json` and then applies roughly 2000 lines
-of provider-specific corrections — pricing fixes, reasoning-effort maps,
-`compat` flags, Bedrock inference-profile ids, model exclusions. That script is
-deliberately **not** ported; we run it and vendor its output.
-
-To refresh (needs network and Node 22+):
+The upstream checkout pins the public model catalog by SHA-256 in
+`nix/model-catalog.json`. Starting at the Rust workspace root with upstream
+cloned into `.upstream`, hydrate that exact revision with Node 22.18+.
 
 ```sh
-cd .upstream
-npm install --ignore-scripts                    # once; node_modules is gitignored
-npm --prefix packages/ai run generate-models    # writes packages/ai/src/providers/data/
-
-cp packages/ai/src/providers/data/*.json        ../crates/pi-catalog/data/
-cp packages/ai/src/providers/data/.manifest.json ../crates/pi-catalog/data/manifest.json
-
-cd .. && cargo test -p pi-catalog
+revision=$(node -p 'require("./.upstream/nix/model-catalog.json").revision')
+catalog=$(mktemp)
+curl -fsSL "https://pi.dev/api/models/revisions/$revision?types=chat,image,classifier" -o "$catalog"
+echo "${revision#sha256-}  $catalog" | shasum -a 256 -c - &&
+  node .upstream/packages/ai/scripts/hydrate-model-catalog.ts "$catalog" &&
+  cp .upstream/packages/ai/src/providers/data/*.json crates/pi-catalog/data/ &&
+  cp .upstream/packages/ai/src/providers/data/.manifest.json crates/pi-catalog/data/manifest.json
+cargo test -p pi-catalog
 ```
+
+The checked-in JSON files are the upstream shards. The registry exposes their
+chat entries. Hydration uses the Unix epoch for the manifest timestamp because
+the published artifact has no generation timestamp.
 
 Notes:
 
@@ -89,7 +88,7 @@ Notes:
 
 ## Compat wire-shape guard
 
-All 25 compat keys the generated catalog uses bind to real `pi_core::ModelCompat`
+All compat keys the generated catalog uses bind to real `pi_core::ModelCompat`
 fields; nothing falls through to `ModelCompat::extra`. The
 `compat_wire_keys_all_bind_to_fields` test enforces that.
 

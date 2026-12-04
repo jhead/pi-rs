@@ -11,7 +11,7 @@
 //!
 //! # async fn run() -> Result<(), pi_sdk::SdkError> {
 //! let pi = Pi::builder().with_builtin_providers().build()?;
-//! let model = pi.resolve_model("anthropic/claude-sonnet-4-5").await?;
+//! let model = pi.resolve_model("anthropic/claude-sonnet-4-6").await?;
 //!
 //! let agent = pi.agent().model(model).system_prompt("You are terse.").build()?;
 //! agent.prompt_text("What is 2 + 2?", vec![]).await?;

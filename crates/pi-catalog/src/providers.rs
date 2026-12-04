@@ -246,10 +246,10 @@ pub fn builtin_providers() -> Vec<Provider> {
             dynamic: false,
         },
         Builtin {
-            id: "azure-openai-responses",
-            name: "Azure OpenAI",
+            id: "azure",
+            name: "Azure",
             base_url: None,
-            apis: &[Api::AzureOpenAiResponses],
+            apis: &[Api::AzureOpenAiResponses, Api::OpenAiCompletions],
             auth: || api_key("Azure OpenAI API key", &["AZURE_OPENAI_API_KEY"]),
             dynamic: false,
         },
@@ -382,14 +382,22 @@ pub fn builtin_providers() -> Vec<Provider> {
         Builtin {
             id: "kimi-coding",
             name: "Kimi For Coding",
-            base_url: Some("https://api.kimi.com/coding"),
-            apis: &[Api::AnthropicMessages],
+            base_url: Some("https://api.kimi.com/coding/v1"),
+            apis: &[Api::OpenAiCompletions],
             auth: || {
                 api_key("Kimi API key", &["KIMI_API_KEY"]).with_oauth(
                     OAuthAuthInfo::subscription("Kimi Code (subscription)")
                         .login_label("Sign in with Kimi Code"),
                 )
             },
+            dynamic: false,
+        },
+        Builtin {
+            id: "meta",
+            name: "Meta",
+            base_url: Some("https://api.meta.ai/v1"),
+            apis: &[Api::OpenAiResponses],
+            auth: || api_key("Meta Model API key", &["META_API_KEY"]),
             dynamic: false,
         },
         Builtin {
@@ -479,6 +487,7 @@ pub fn builtin_providers() -> Vec<Provider> {
             base_url: None,
             apis: &[
                 Api::AnthropicMessages,
+                Api::GoogleGenerativeAi,
                 Api::OpenAiCompletions,
                 Api::OpenAiResponses,
             ],
@@ -489,7 +498,7 @@ pub fn builtin_providers() -> Vec<Provider> {
             id: "openrouter",
             name: "OpenRouter",
             base_url: Some("https://openrouter.ai/api/v1"),
-            apis: &[Api::OpenAiCompletions],
+            apis: &[Api::OpenAiCompletions, Api::AnthropicMessages],
             auth: || {
                 api_key("OpenRouter API key", &["OPENROUTER_API_KEY"]).with_oauth(
                     OAuthAuthInfo::new("OpenRouter OAuth").login_label("Sign in with OpenRouter"),
@@ -499,23 +508,29 @@ pub fn builtin_providers() -> Vec<Provider> {
         },
         Builtin {
             id: "qwen-token-plan",
-            name: "Qwen Token Plan",
-            base_url: Some(
-                "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
-            ),
+            name: "Qwen Token Plan Team",
+            base_url: Some("https://token-plan.maas.qwencloudapi.com/compatible-mode/v1"),
             apis: &[Api::OpenAiCompletions],
-            auth: || api_key("Qwen Token Plan API key", &["QWEN_TOKEN_PLAN_API_KEY"]),
+            auth: || {
+                api_key(
+                    "Qwen Token Plan Team API key",
+                    &["QWEN_TOKEN_PLAN_TEAM_API_KEY", "QWEN_TOKEN_PLAN_API_KEY"],
+                )
+            },
             dynamic: false,
         },
         Builtin {
             id: "qwen-token-plan-cn",
-            name: "Qwen Token Plan CN",
-            base_url: Some("https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"),
+            name: "Qwen Token Plan Team CN",
+            base_url: Some("https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1"),
             apis: &[Api::OpenAiCompletions],
             auth: || {
                 api_key(
-                    "Qwen Token Plan CN API key",
-                    &["QWEN_TOKEN_PLAN_CN_API_KEY"],
+                    "Qwen Token Plan Team CN API key",
+                    &[
+                        "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
+                        "QWEN_TOKEN_PLAN_CN_API_KEY",
+                    ],
                 )
             },
             dynamic: false,
@@ -523,14 +538,31 @@ pub fn builtin_providers() -> Vec<Provider> {
         Builtin {
             id: "qwen-token-plan-individual",
             name: "Qwen Token Plan Individual",
-            base_url: Some(
-                "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
-            ),
+            base_url: Some("https://token-plan.maas.qwencloudapi.com/compatible-mode/v1"),
             apis: &[Api::OpenAiCompletions],
             auth: || {
                 api_key(
                     "Qwen Token Plan Individual API key",
-                    &["QWEN_TOKEN_PLAN_API_KEY"],
+                    &[
+                        "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY",
+                        "QWEN_TOKEN_PLAN_API_KEY",
+                    ],
+                )
+            },
+            dynamic: false,
+        },
+        Builtin {
+            id: "qwen-token-plan-individual-cn",
+            name: "Qwen Token Plan Individual CN",
+            base_url: Some("https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1"),
+            apis: &[Api::OpenAiCompletions],
+            auth: || {
+                api_key(
+                    "Qwen Token Plan Individual CN API key",
+                    &[
+                        "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY",
+                        "QWEN_TOKEN_PLAN_CN_API_KEY",
+                    ],
                 )
             },
             dynamic: false,
@@ -544,7 +576,7 @@ pub fn builtin_providers() -> Vec<Provider> {
                 api_key("Radius API key", &["RADIUS_API_KEY"])
                     .with_oauth(OAuthAuthInfo::new("Radius"))
             },
-            // Catalog comes from the gateway's /v1/config, never embedded.
+            // The account's gateway catalog can replace the shipped baseline.
             dynamic: true,
         },
         Builtin {
@@ -658,5 +690,7 @@ pub fn builtin_providers() -> Vec<Provider> {
 
 /// Look up one built-in provider descriptor by id.
 pub fn builtin_provider(id: &str) -> Option<Provider> {
-    builtin_providers().into_iter().find(|p| p.id == id)
+    builtin_providers()
+        .into_iter()
+        .find(|p| p.id == crate::model_catalog::canonical_provider_id(id))
 }

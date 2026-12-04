@@ -1,15 +1,8 @@
 //! The generated per-provider model catalogs, embedded at compile time.
 //!
-//! Upstream keeps these as `packages/ai/src/providers/data/*.json`, produced by
-//! `packages/ai/scripts/generate-models.ts` (models.dev plus ~2k lines of
-//! provider-specific corrections) and re-exported through
-//! `providers/*.models.ts` + `model-catalog.ts`'s `flattenModelCatalog`. That
-//! script is not ported; the JSON it produces is vendored under `data/` and
-//! read here. See `README.md` for the refresh procedure.
-//!
-//! Each file is `{ apiId: { modelId: Model } }`. Flattening drops the api group
-//! (it is redundant — every model carries its own `api`) and preserves file
-//! order, which is what upstream's `Object.values` iteration yields.
+//! Upstream hydrates schema-v6 shards from its pinned catalog. Entries are
+//! grouped by API and keyed by type and model ID. Only chat models participate
+//! in this SDK's model registry. See the crate README for the refresh procedure.
 
 use std::sync::OnceLock;
 
@@ -28,10 +21,7 @@ const PROVIDER_DATA: &[(&str, &str)] = &[
     ),
     ("ant-ling", include_str!("../data/ant-ling.json")),
     ("anthropic", include_str!("../data/anthropic.json")),
-    (
-        "azure-openai-responses",
-        include_str!("../data/azure-openai-responses.json"),
-    ),
+    ("azure", include_str!("../data/azure.json")),
     ("baseten", include_str!("../data/baseten.json")),
     ("cerebras", include_str!("../data/cerebras.json")),
     (
@@ -48,41 +38,46 @@ const PROVIDER_DATA: &[(&str, &str)] = &[
         "github-copilot",
         include_str!("../data/github-copilot.json"),
     ),
-    ("google", include_str!("../data/google.json")),
     ("google-vertex", include_str!("../data/google-vertex.json")),
+    ("google", include_str!("../data/google.json")),
     ("groq", include_str!("../data/groq.json")),
     ("huggingface", include_str!("../data/huggingface.json")),
     ("kimi-coding", include_str!("../data/kimi-coding.json")),
-    ("minimax", include_str!("../data/minimax.json")),
+    ("meta", include_str!("../data/meta.json")),
     ("minimax-cn", include_str!("../data/minimax-cn.json")),
+    ("minimax", include_str!("../data/minimax.json")),
     ("mistral", include_str!("../data/mistral.json")),
-    ("moonshotai", include_str!("../data/moonshotai.json")),
     ("moonshotai-cn", include_str!("../data/moonshotai-cn.json")),
+    ("moonshotai", include_str!("../data/moonshotai.json")),
     ("nvidia", include_str!("../data/nvidia.json")),
-    ("openai", include_str!("../data/openai.json")),
     ("openai-codex", include_str!("../data/openai-codex.json")),
-    ("opencode", include_str!("../data/opencode.json")),
+    ("openai", include_str!("../data/openai.json")),
     ("opencode-go", include_str!("../data/opencode-go.json")),
+    ("opencode", include_str!("../data/opencode.json")),
     ("openrouter", include_str!("../data/openrouter.json")),
-    (
-        "qwen-token-plan",
-        include_str!("../data/qwen-token-plan.json"),
-    ),
     (
         "qwen-token-plan-cn",
         include_str!("../data/qwen-token-plan-cn.json"),
     ),
     (
+        "qwen-token-plan-individual-cn",
+        include_str!("../data/qwen-token-plan-individual-cn.json"),
+    ),
+    (
         "qwen-token-plan-individual",
         include_str!("../data/qwen-token-plan-individual.json"),
     ),
+    (
+        "qwen-token-plan",
+        include_str!("../data/qwen-token-plan.json"),
+    ),
+    ("radius", include_str!("../data/radius.json")),
     ("together", include_str!("../data/together.json")),
     (
         "vercel-ai-gateway",
         include_str!("../data/vercel-ai-gateway.json"),
     ),
     ("xai", include_str!("../data/xai.json")),
-    ("xiaomi", include_str!("../data/xiaomi.json")),
     (
         "xiaomi-token-plan-ams",
         include_str!("../data/xiaomi-token-plan-ams.json"),
@@ -95,8 +90,9 @@ const PROVIDER_DATA: &[(&str, &str)] = &[
         "xiaomi-token-plan-sgp",
         include_str!("../data/xiaomi-token-plan-sgp.json"),
     ),
-    ("zai", include_str!("../data/zai.json")),
+    ("xiaomi", include_str!("../data/xiaomi.json")),
     ("zai-coding-cn", include_str!("../data/zai-coding-cn.json")),
+    ("zai", include_str!("../data/zai.json")),
 ];
 
 const MANIFEST: &str = include_str!("../data/manifest.json");
@@ -115,16 +111,28 @@ pub(crate) struct Catalog {
     pub(crate) schema_version: u32,
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum CatalogEntry {
+    Chat(Box<Model>),
+    #[serde(other)]
+    Other,
+}
+
 fn load() -> Catalog {
     let mut by_provider = IndexMap::with_capacity(PROVIDER_DATA.len());
     for (provider, json) in PROVIDER_DATA {
         // A parse failure here is a build-time data error, not a runtime
         // condition: the JSON ships inside the binary.
-        let groups: IndexMap<String, IndexMap<String, Model>> = serde_json::from_str(json)
+        let groups: IndexMap<String, IndexMap<String, CatalogEntry>> = serde_json::from_str(json)
             .unwrap_or_else(|e| panic!("embedded catalog for {provider} is malformed: {e}"));
         let models: Vec<Model> = groups
             .into_values()
             .flat_map(IndexMap::into_values)
+            .filter_map(|entry| match entry {
+                CatalogEntry::Chat(model) => Some(*model),
+                CatalogEntry::Other => None,
+            })
             .collect();
         by_provider.insert((*provider).to_string(), models);
     }
@@ -143,9 +151,7 @@ pub(crate) fn catalog() -> &'static Catalog {
 }
 
 /// Provider ids that ship a generated catalog, in generated order.
-///
-/// Note this is a subset of [`crate::builtin_providers`]: purely dynamic
-/// providers (`radius`) have no static data.
+
 pub fn builtin_provider_ids() -> Vec<String> {
     catalog().by_provider.keys().cloned().collect()
 }
@@ -154,7 +160,7 @@ pub fn builtin_provider_ids() -> Vec<String> {
 pub fn builtin_models(provider: &str) -> Vec<Model> {
     catalog()
         .by_provider
-        .get(provider)
+        .get(canonical_provider_id(provider))
         .cloned()
         .unwrap_or_default()
 }
@@ -172,7 +178,7 @@ pub fn all_builtin_models() -> Vec<Model> {
 pub fn builtin_model(provider: &str, id: &str) -> Option<Model> {
     catalog()
         .by_provider
-        .get(provider)?
+        .get(canonical_provider_id(provider))?
         .iter()
         .find(|model| model.id == id)
         .cloned()
@@ -191,4 +197,12 @@ pub fn builtin_model_data_generated_at() -> Option<String> {
 /// Schema version of the embedded data, as recorded by the upstream generator.
 pub fn builtin_model_data_schema_version() -> u32 {
     catalog().schema_version
+}
+
+// Preserve model references written before upstream renamed the Azure provider.
+pub(crate) fn canonical_provider_id(provider: &str) -> &str {
+    match provider {
+        "azure-openai-responses" => "azure",
+        _ => provider,
+    }
 }

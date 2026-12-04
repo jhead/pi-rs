@@ -29,7 +29,7 @@
 //! let registry = ModelRegistry::with_builtins();
 //! registry.register_api(anthropic); // keyed by `ApiClient::api()`
 //!
-//! let model = registry.find_model("anthropic/claude-sonnet-4-5")?;
+//! let model = registry.find_model("anthropic/claude-sonnet-4-6")?;
 //! let client = registry.client_for_model(&model).ok()?;
 //! # let _ = client;
 //! # Some(())

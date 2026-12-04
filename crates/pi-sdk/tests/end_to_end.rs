@@ -126,7 +126,7 @@ async fn an_adapter_without_its_provider_fails_with_a_clear_error() {
 async fn the_builtin_catalog_resolves_a_real_model_reference() {
     let pi = Pi::builder().with_builtin_providers().build().unwrap();
     let model = pi
-        .resolve_model("anthropic/claude-sonnet-4-5")
+        .resolve_model("anthropic/claude-sonnet-4-6")
         .await
         .unwrap();
     assert_eq!(model.provider, "anthropic");
