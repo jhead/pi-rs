@@ -17,15 +17,18 @@ use regex::Regex;
 
 /// Source patterns, kept as text so [`overflow_patterns`] can expose them.
 const OVERFLOW_PATTERN_SOURCES: &[&str] = &[
-    r"prompt is too long",                    // Anthropic token overflow
-    r"request_too_large",                     // Anthropic request byte-size overflow (HTTP 413)
-    r"input is too long for requested model", // Amazon Bedrock
-    r"exceeds the context window",            // OpenAI (Completions & Responses)
+    r"prompt (?:is )?too long",        // Anthropic token overflow
+    r"prompt exceeds max length",      // z.ai CN
+    r"decoded body exceeds \d+ bytes", // OpenCode Go
+    r"(?:^|[^a-z0-9_])request_too_large(?:$|[^a-z0-9_])", // Anthropic request byte-size overflow (HTTP 413)
+    r"input is too long for requested model",             // Amazon Bedrock
+    r"exceeds the context window",                        // OpenAI (Completions & Responses)
     r"exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))", // LiteLLM & OpenAI-compatible proxies
+    r"context window exceeded", // LiteLLM pre-call validation
     r"input token count.*exceeds the maximum", // Google (Gemini)
-    r"maximum prompt length is \d+",           // xAI (Grok)
-    r"reduce the length of the messages",      // Groq
-    r"maximum context length is \d+ tokens",   // OpenRouter (most backends)
+    r"maximum prompt length is \d+", // xAI (Grok)
+    r"reduce the length of the messages", // Groq
+    r"maximum context length is \d+ tokens", // OpenRouter (most backends)
     r"exceeds (?:the )?maximum allowed input length of [\d,]+ tokens?", // OpenRouter / Poolside
     r"input \(\d+ tokens\) is longer than the model'?s context length \(\d+ tokens\)", // Together AI
     r"exceeds the limit of \d+",           // GitHub Copilot
@@ -41,7 +44,7 @@ const OVERFLOW_PATTERN_SOURCES: &[&str] = &[
     r"context[_ ]length[_ ]exceeded",      // generic fallback
     r"too many tokens",                    // generic fallback
     r"token limit exceeded",               // generic fallback
-    r"^4(?:00|13)\s*(?:status code)?\s*\(no body\)", // Cerebras: 400/413 with no body
+    r"^(?:[\w -]+ API error \(413\):|413(?:\s|:|$))", // HTTP request too large
 ];
 
 /// Errors that match an overflow pattern but are not overflow. Bedrock's
@@ -63,6 +66,8 @@ fn compile(sources: &[&str]) -> Vec<Regex> {
 }
 
 static OVERFLOW_PATTERNS: Lazy<Vec<Regex>> = Lazy::new(|| compile(OVERFLOW_PATTERN_SOURCES));
+static CEREBRAS_BODYLESS_OVERFLOW: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)^4(?:00|13)\s*(?:status code)?\s*\(no body\)").unwrap());
 static NON_OVERFLOW_PATTERNS: Lazy<Vec<Regex>> =
     Lazy::new(|| compile(NON_OVERFLOW_PATTERN_SOURCES));
 
@@ -73,6 +78,10 @@ pub fn overflow_patterns() -> &'static [&'static str] {
 
 /// Whether an error message looks like a context-overflow error.
 pub fn is_context_overflow_message(error_message: &str) -> bool {
+    matches_error(error_message, "")
+}
+
+fn matches_error(error_message: &str, provider: &str) -> bool {
     if NON_OVERFLOW_PATTERNS
         .iter()
         .any(|p| p.is_match(error_message))
@@ -80,6 +89,7 @@ pub fn is_context_overflow_message(error_message: &str) -> bool {
         return false;
     }
     OVERFLOW_PATTERNS.iter().any(|p| p.is_match(error_message))
+        || (provider == "cerebras" && CEREBRAS_BODYLESS_OVERFLOW.is_match(error_message))
 }
 
 /// Whether an assistant message represents a context overflow.
@@ -90,7 +100,7 @@ pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<i6
     // Case 1: an explicit provider error.
     if message.stop_reason == StopReason::Error {
         if let Some(error_message) = message.error_message.as_deref() {
-            if is_context_overflow_message(error_message) {
+            if matches_error(error_message, &message.provider) {
                 return true;
             }
         }
@@ -157,6 +167,11 @@ mod tests {
     #[test]
     fn detects_per_provider_overflow_wording() {
         let cases: &[(&str, i64)] = &[
+            ("Prompt too long", 128000),
+            ("Prompt exceeds max length", 128000),
+            ("litellm.ContextWindowExceededError: Context Window exceeded for given call.", 128000),
+            ("github-copilot API error (413): failed to parse request", 128000),
+            ("400: decoded body exceeds 50331648 bytes", 128000),
             // Ollama
             ("400 `prompt too long; exceeded max context length by 100918 tokens`", 32768),
             // Together AI
@@ -209,6 +224,9 @@ mod tests {
     fn does_not_treat_transient_failures_as_overflow() {
         let cases = [
             "500 `model runner crashed unexpectedly`",
+            "invalid_request_too_large_flag",
+            "metadata referenced HTTP 413 from a previous call",
+            "400 status code (no body)",
             // Bedrock throttling would otherwise match /too many tokens/.
             "Throttling error: Too many tokens, please wait before trying again.",
             "Service unavailable: The service is temporarily unavailable.",
@@ -221,6 +239,13 @@ mod tests {
                 "should not detect overflow: {text}"
             );
         }
+    }
+
+    #[test]
+    fn recognizes_cerebras_bodyless_400() {
+        let mut message = error_message("400 status code (no body)");
+        message.provider = "cerebras".into();
+        assert!(is_context_overflow(&message, None));
     }
 
     #[test]
