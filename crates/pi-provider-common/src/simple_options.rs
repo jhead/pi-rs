@@ -23,9 +23,10 @@
 //! estimator now and it is `pi_http::estimate`; see
 //! `estimator_counts_utf16_code_units_like_javascript` below.
 
-use pi_core::model::{Model, ThinkingBudgets, ThinkingLevel};
+use pi_core::model::{Model, ModelThinkingLevel, ThinkingBudgets, ThinkingLevel};
 use pi_core::options::{SimpleStreamOptions, StreamOptions};
 use pi_core::tool::Context;
+use serde_json::{Map, Value};
 
 use pi_http::estimate::estimate_context_tokens;
 
@@ -61,6 +62,28 @@ pub fn clamp_max_tokens_to_context(model: &Model, context: &Context, max_tokens:
         .min(i128::from(max_tokens)) as u64
 }
 
+/// Merge catalog defaults, the model's effective thinking level, and caller overrides.
+pub fn resolve_sampling_params(
+    model: &Model,
+    thinking: Option<ThinkingLevel>,
+    request: Option<&Map<String, Value>>,
+) -> Option<Map<String, Value>> {
+    let level =
+        model.clamp_thinking_level(thinking.map(Into::into).unwrap_or(ModelThinkingLevel::Off));
+    let level_params = model
+        .sampling_params_by_thinking_level
+        .as_ref()
+        .and_then(|levels| levels.get(&level));
+    let mut merged = None;
+    for params in [model.sampling_params.as_ref(), level_params, request]
+        .into_iter()
+        .flatten()
+    {
+        merged.get_or_insert_with(Map::new).extend(params.clone());
+    }
+    merged
+}
+
 /// Port of `buildBaseOptions`.
 ///
 /// Per-request `sampling_params` are merged **over** `model.sampling_params`, so
@@ -77,15 +100,8 @@ pub fn build_base_options(
 ) -> StreamOptions {
     let mut base = options.stream.clone();
 
-    if model.sampling_params.is_some() || base.sampling_params.is_some() {
-        let mut merged = model.sampling_params.clone().unwrap_or_default();
-        if let Some(request) = &base.sampling_params {
-            for (key, value) in request {
-                merged.insert(key.clone(), value.clone());
-            }
-        }
-        base.sampling_params = Some(merged);
-    }
+    base.sampling_params =
+        resolve_sampling_params(model, options.reasoning, base.sampling_params.as_ref());
 
     let requested = base.max_tokens.unwrap_or(model.max_tokens);
     base.max_tokens = Some(clamp_max_tokens_to_context(model, context, requested));
@@ -199,6 +215,29 @@ mod tests {
         let sampling = base.sampling_params.unwrap();
         assert_eq!(sampling["topP"], 0.9);
         assert_eq!(sampling["seed"], 1);
+    }
+
+    #[test]
+    fn per_level_settings_override_model_defaults_after_clamping() {
+        let mut model = model();
+        model.reasoning = true;
+        model.sampling_params = Some(json!({"seed":1,"top_k":2}).as_object().unwrap().clone());
+        model.sampling_params_by_thinking_level = Some(
+            [(
+                ModelThinkingLevel::High,
+                json!({"seed":3,"top_p":0.5}).as_object().unwrap().clone(),
+            )]
+            .into(),
+        );
+        let request = json!({"top_p":0.9});
+        assert_eq!(
+            json!(resolve_sampling_params(
+                &model,
+                Some(ThinkingLevel::Max),
+                request.as_object()
+            )),
+            json!({"seed":3,"top_k":2,"top_p":0.9})
+        );
     }
 
     #[test]

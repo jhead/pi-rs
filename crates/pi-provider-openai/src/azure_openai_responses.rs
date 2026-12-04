@@ -449,10 +449,18 @@ pub fn build_azure_body(
         }
     }
 
-    if let Some(sampling) = &options.sampling_params {
-        for (key, value) in sampling {
-            params.insert(key.clone(), value.clone());
-        }
+    if let Some(sampling) = pi_provider_common::simple_options::resolve_sampling_params(
+        model,
+        provider_opt_str(options, ProviderOptionKey::ReasoningEffort)
+            .as_deref()
+            .and_then(parse_level)
+            .or_else(|| {
+                provider_opt_str(options, ProviderOptionKey::ReasoningSummary)
+                    .map(|_| pi_core::ThinkingLevel::Medium)
+            }),
+        options.sampling_params.as_ref(),
+    ) {
+        params.extend(sampling);
     }
 
     Ok(Value::Object(params))

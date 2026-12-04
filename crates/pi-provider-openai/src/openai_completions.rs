@@ -1135,10 +1135,12 @@ pub fn build_completions_body(
     }
 
     // Last, so caller keys override the named request fields.
-    if let Some(sampling) = &options.sampling_params {
-        for (key, value) in sampling {
-            params.insert(key.clone(), value.clone());
-        }
+    if let Some(sampling) = pi_provider_common::simple_options::resolve_sampling_params(
+        model,
+        reasoning_effort,
+        options.sampling_params.as_ref(),
+    ) {
+        params.extend(sampling);
     }
 
     Ok(Value::Object(params))
