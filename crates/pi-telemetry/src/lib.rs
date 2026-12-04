@@ -49,6 +49,8 @@ pub use metrics::{
     TelemetryMetrics,
 };
 pub mod noop;
+pub mod render;
+pub use render::render_trace;
 pub mod propagation;
 pub use propagation::{SpanLink, TelemetryCarrier, TelemetryPropagation};
 pub mod store;

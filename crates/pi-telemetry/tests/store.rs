@@ -76,3 +76,26 @@ async fn filters_recorded_metrics_by_interval_and_typed_attributes() {
     query.start_max = query.start_min;
     assert_eq!(recorder.find_metrics(query).await.unwrap(), rows);
 }
+
+#[test]
+fn renders_orphan_roots_children_events_and_escaped_control_characters() {
+    let mut root: StoredSpan = serde_json::from_value(serde_json::json!({
+        "id":"1", "traceId":"a", "parentId":"remote", "startedMs":1.0, "endedMs":2.8761,
+        "name":"root\n", "attributes":{}, "events":[{"name":"event", "timeMs":0.5, "attributes":{}}],
+        "links":[], "status":{"status":"ok"}
+    })).unwrap();
+    let mut child = root.clone();
+    child.parent_id = Some("1".into());
+    child.id = "2".into();
+    child.events.clear();
+    child.name = "child".into();
+    root.links.push(StoredLink {
+        trace_id: "r".into(),
+        span_id: "s".into(),
+        attributes: Default::default(),
+    });
+    assert_eq!(
+        render_trace(&[child, root]),
+        "root\\u000a (1.876ms)\n  · event (+0.5ms)\n  → link trace r span s\n  child (1.876ms)"
+    );
+}
