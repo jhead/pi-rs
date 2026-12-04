@@ -222,6 +222,7 @@ impl StreamState {
             id,
             name,
             arguments: function_call.args.clone().unwrap_or_default(),
+            arguments_error: None,
             thought_signature: part.thought_signature.clone(),
             namespace: None,
         };

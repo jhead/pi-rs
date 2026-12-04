@@ -693,6 +693,7 @@ async fn ensure_tool_call_block(
                     id: id.clone().unwrap_or_default(),
                     name: name.clone(),
                     arguments,
+                    arguments_error: None,
                     thought_signature: None,
                     namespace: None,
                 }));
@@ -833,9 +834,8 @@ async fn finish_blocks(
                         .scratch
                         .get(&index)
                         .and_then(|s| s.partial_args.clone());
-                    let parsed = parse_streaming_json_object(partial.as_deref());
                     if let AssistantContent::ToolCall(block) = &mut state.output.content[index] {
-                        block.arguments = parsed;
+                        pi_http::json_parse::finish_tool_arguments(block, partial.as_deref().unwrap_or_default());
                     }
                 }
                 // Drop the scratch so a replayed message only carries parsed args.

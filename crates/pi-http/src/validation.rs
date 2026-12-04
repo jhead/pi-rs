@@ -79,6 +79,13 @@ pub fn validate_tool_arguments(
     tool: &Tool,
     tool_call: &ToolCall,
 ) -> Result<Map<String, Value>, ToolValidationError> {
+    if let Some(error) = tool_call.arguments_error.as_deref().filter(|s| !s.is_empty()) {
+        return Err(ToolValidationError::InvalidArguments {
+            tool: tool.name.clone(),
+            message: format!("Invalid arguments for tool \"{}\": {error}", tool_call.name),
+            errors: vec![error.to_owned()],
+        });
+    }
     let validator =
         get_validator(&tool.parameters).map_err(|message| ToolValidationError::InvalidSchema {
             tool: tool.name.clone(),
@@ -488,11 +495,20 @@ mod tests {
         Tool::new("echo", "Echo tool", parameters)
     }
 
+    #[test]
+    fn malformed_arguments_fail_even_if_the_schema_accepts_an_empty_object() {
+        let mut call = ToolCall::new("call", "echo");
+        call.arguments_error = Some("unexpected end of input".into());
+        let error = validate_tool_arguments(&Tool::no_params("echo", ""), &call).unwrap_err();
+        assert!(error.to_string().contains("unexpected end of input"));
+    }
+
     fn call(arguments: Value) -> ToolCall {
         ToolCall {
             id: "tool-1".into(),
             name: "echo".into(),
             arguments: arguments.as_object().cloned().unwrap_or_default(),
+            arguments_error: None,
             thought_signature: None,
             namespace: None,
         }

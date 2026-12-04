@@ -966,6 +966,7 @@ impl ResponsesStreamProcessor {
                         .unwrap_or_default()
                         .to_string(),
                     arguments: Map::new(),
+                    arguments_error: None,
                     thought_signature: None,
                     namespace: item
                         .get("namespace")
@@ -1023,6 +1024,7 @@ impl ResponsesStreamProcessor {
                     id: format!("{call_id}|{id}"),
                     name,
                     arguments,
+                    arguments_error: None,
                     thought_signature: None,
                     namespace: item
                         .get("namespace")
@@ -1157,7 +1159,6 @@ impl ResponsesStreamProcessor {
                             previous
                         }
                     });
-                let parsed = parse_streaming_json_object(Some(arguments.as_str()));
                 let namespace = item
                     .get("namespace")
                     .and_then(Value::as_str)
@@ -1167,7 +1168,7 @@ impl ResponsesStreamProcessor {
                     else {
                         return Ok(());
                     };
-                    block.arguments = parsed;
+                    pi_http::json_parse::finish_tool_arguments(block, &arguments);
                     if namespace.is_some() {
                         block.namespace = namespace;
                     }

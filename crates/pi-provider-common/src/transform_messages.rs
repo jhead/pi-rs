@@ -493,6 +493,7 @@ mod tests {
             id: "fc_long|id".into(),
             name: "lookup".into(),
             arguments: Map::new(),
+            arguments_error: None,
             thought_signature: Some("sig".into()),
             namespace: None,
         })];
@@ -516,6 +517,7 @@ mod tests {
             id: "call|1".into(),
             name: "lookup".into(),
             arguments: Map::new(),
+            arguments_error: None,
             thought_signature: Some("sig".into()),
             namespace: None,
         })];

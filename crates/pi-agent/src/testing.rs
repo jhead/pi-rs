@@ -104,6 +104,7 @@ pub fn tool_call(id: &str, name: &str, arguments: Value) -> AssistantContent {
         id: id.into(),
         name: name.into(),
         arguments: arguments.as_object().cloned().unwrap_or_default(),
+        arguments_error: None,
         thought_signature: None,
         namespace: None,
     })

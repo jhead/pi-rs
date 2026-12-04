@@ -1206,11 +1206,10 @@ async fn consume(
     finish_block(sink, output, current.take()).await;
 
     for (slot, (_, content_index)) in tool_blocks.iter().enumerate() {
-        let parsed = parse_streaming_json(Some(&tool_args[slot]));
         let Some(AssistantContent::ToolCall(block)) = output.content.get_mut(*content_index) else {
             continue;
         };
-        block.arguments = parsed;
+        pi_http::json_parse::finish_tool_arguments(block, &tool_args[slot]);
         let tool_call = block.clone();
         sink.send(AssistantMessageEvent::ToolCallEnd {
             content_index: *content_index,

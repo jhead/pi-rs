@@ -58,6 +58,9 @@ pub struct ToolCall {
     pub name: String,
     #[serde(default)]
     pub arguments: Map<String, Value>,
+    /// Parse failure for the final argument payload. A call carrying this error cannot run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments_error: Option<String>,
     /// Google-specific: opaque signature for reusing thought context.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thought_signature: Option<String>,
@@ -72,6 +75,7 @@ impl ToolCall {
             id: id.into(),
             name: name.into(),
             arguments: Map::new(),
+            arguments_error: None,
             thought_signature: None,
             namespace: None,
         }

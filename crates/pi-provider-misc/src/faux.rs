@@ -120,6 +120,7 @@ pub fn faux_tool_call_with_id(
                 map
             }
         },
+        arguments_error: None,
         thought_signature: None,
         namespace: None,
     })
@@ -1193,6 +1194,7 @@ impl FauxCore {
                         id: call.id.clone(),
                         name: call.name.clone(),
                         arguments: Map::new(),
+                        arguments_error: None,
                         thought_signature: None,
                         namespace: None,
                     }));

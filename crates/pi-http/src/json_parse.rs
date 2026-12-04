@@ -115,6 +115,30 @@ pub fn repair_json(json: &str) -> String {
     repaired
 }
 
+/// Finalize a streamed tool call. Partial JSON recovery is only for live previews.
+pub fn finish_tool_arguments(call: &mut pi_core::ToolCall, raw: &str) {
+    let parsed = if raw.trim().is_empty() {
+        Ok(Map::new())
+    } else {
+        parse_json_with_repair(raw)
+            .map_err(|e| e.to_string())
+            .and_then(|value| match value {
+                Value::Object(map) => Ok(map),
+                _ => Err("Tool arguments must be a JSON object".to_owned()),
+            })
+    };
+    match parsed {
+        Ok(args) => {
+            call.arguments = args;
+            call.arguments_error = None;
+        }
+        Err(error) => {
+            call.arguments.clear();
+            call.arguments_error = Some(format!("{error}\n\nReceived arguments:\n{raw}"));
+        }
+    }
+}
+
 /// Strict parse, retried once against [`repair_json`] output.
 ///
 /// Returns the *original* parse error when repair changed nothing, matching

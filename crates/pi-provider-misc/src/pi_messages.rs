@@ -583,6 +583,7 @@ impl EventConverter {
                         id: tool_call.id,
                         name: tool_call.name,
                         arguments: tool_call.arguments,
+                        arguments_error: tool_call.arguments_error.or_else(|| existing.arguments_error.clone()),
                         thought_signature: tool_call
                             .thought_signature
                             .or_else(|| existing.thought_signature.clone()),

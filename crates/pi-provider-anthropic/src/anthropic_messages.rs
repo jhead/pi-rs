@@ -577,6 +577,7 @@ impl StreamState {
                                     .and_then(Value::as_object)
                                     .cloned()
                                     .unwrap_or_default(),
+                                arguments_error: None,
                                 thought_signature: None,
                                 namespace: None,
                             }),
@@ -690,7 +691,7 @@ impl StreamState {
                         .await;
                     }
                     Some(AssistantContent::ToolCall(block)) => {
-                        block.arguments = parse_streaming_json_object(Some(&partial_json));
+                        pi_http::json_parse::finish_tool_arguments(block, &partial_json);
                         let tool_call = block.clone();
                         sink.send(AssistantMessageEvent::ToolCallEnd {
                             content_index,

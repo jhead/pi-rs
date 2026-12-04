@@ -619,6 +619,7 @@ fn assistant_with_tool_call() -> AssistantMessage {
         id: "call_1".into(),
         name: "lookup".into(),
         arguments: json!({ "value": "x" }).as_object().cloned().unwrap(),
+        arguments_error: None,
         thought_signature: None,
         namespace: None,
     })];
