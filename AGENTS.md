@@ -9,7 +9,7 @@ The TypeScript sources are the specification. They are referenced throughout as
 `.upstream/` but are **not committed here**. Clone them if you need to read them:
 
 ```
-git clone https://github.com/earendil-works/pi pi-rs/.upstream
+git clone https://github.com/earendil-works/pi .upstream
 ```
 
 When behaviour is in question, upstream decides, and a comment should say so. Where a port

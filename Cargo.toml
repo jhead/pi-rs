@@ -7,8 +7,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
-# The port derives from https://github.com/earendil-works/pi. `homepage` points
-# there rather than `repository`, which is meant to be *this* package's repo.
+repository = "https://github.com/jhead/pi-rs"
 homepage = "https://github.com/earendil-works/pi"
 description = "Rust port of the Pi agent harness SDK"
 
