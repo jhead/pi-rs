@@ -23,6 +23,9 @@ pub struct Cost {
     pub cache_read: f64,
     pub cache_write: f64,
     pub total: f64,
+    /// True when the provider supplied the billed total. Older records omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_from_provider: Option<bool>,
 }
 
 /// Token counters are signed. Providers issue *corrective* usage records
@@ -82,6 +85,13 @@ impl Usage {
                 cache_read: self.cost.cache_read + other.cost.cache_read,
                 cache_write: self.cost.cache_write + other.cost.cache_write,
                 total: self.cost.total + other.cost.total,
+                total_from_provider: match (
+                    self.cost.total_from_provider,
+                    other.cost.total_from_provider,
+                ) {
+                    (None, None) => None,
+                    (a, b) => Some(a == Some(true) && b == Some(true)),
+                },
             },
         }
     }

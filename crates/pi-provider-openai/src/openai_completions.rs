@@ -908,6 +908,7 @@ pub fn parse_chunk_usage(raw: &Value, model: &Model) -> Usage {
         cost: Default::default(),
     };
     calculate_cost(model, &mut usage);
+    pi_provider_common::cost::apply_openrouter_reported_cost(model, &mut usage, raw);
     usage
 }
 

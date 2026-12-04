@@ -1050,6 +1050,7 @@ async fn facts_and_statistics(fixture: ConformanceFixture) {
             cache_read: 3.0,
             cache_write: 4.0,
             total: 10.0,
+            total_from_provider: None,
         },
     };
     let usage = assistant.usage.clone();
@@ -1617,6 +1618,7 @@ async fn forks_one_branch(fixture: ConformanceFixture) {
                         cache_read: 3.0,
                         cache_write: 4.0,
                         total: 10.0,
+                        total_from_provider: None,
                     },
                 },
             }),

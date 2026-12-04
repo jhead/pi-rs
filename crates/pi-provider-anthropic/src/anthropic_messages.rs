@@ -740,6 +740,13 @@ impl StreamState {
                     }
                 }
                 self.recompute_usage(model);
+                if let Some(usage) = event.get("usage") {
+                    pi_provider_common::cost::apply_openrouter_reported_cost(
+                        model,
+                        &mut self.output.usage,
+                        usage,
+                    );
+                }
             }
             _ => {}
         }

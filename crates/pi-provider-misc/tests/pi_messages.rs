@@ -50,6 +50,7 @@ fn expected_usage() -> Usage {
             cache_read: 0.0,
             cache_write: 0.0,
             total: 0.3,
+            total_from_provider: None,
         },
     }
 }

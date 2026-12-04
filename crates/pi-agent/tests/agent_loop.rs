@@ -332,6 +332,7 @@ async fn executes_tool_calls_and_lets_after_tool_call_replace_usage() {
             cache_read: 0.3,
             cache_write: 0.4,
             total: 1.0,
+            total_from_provider: None,
         },
         ..Default::default()
     };

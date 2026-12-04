@@ -1646,6 +1646,7 @@ mod tests {
                 cache_read: 0.5,
                 cache_write: 0.5,
                 total: 4.0,
+                total_from_provider: None,
             },
             ..Default::default()
         };

@@ -128,6 +128,7 @@ pub fn cost(input: f64, output: f64, cache_read: f64, cache_write: f64, total: f
         cache_read,
         cache_write,
         total,
+        total_from_provider: None,
     }
 }
 

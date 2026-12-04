@@ -37,8 +37,48 @@ pub fn calculate_cost(model: &Model, usage: &mut Usage) {
     usage.cost.cache_write = (rates.cache_write * short_write as f64
         + rates.input * 2.0 * long_write as f64)
         / 1_000_000.0;
+    usage.cost.total_from_provider = Some(false);
     usage.cost.total =
         usage.cost.input + usage.cost.output + usage.cost.cache_read + usage.cost.cache_write;
+}
+
+/// Apply OpenRouter's reported charge, including upstream inference on BYOK
+/// accounts. Component estimates stay available for token-level breakdowns.
+pub fn apply_openrouter_reported_cost(
+    model: &Model,
+    usage: &mut Usage,
+    reported: &serde_json::Value,
+) {
+    if model.provider != "openrouter" && !model.base_url.contains("openrouter.ai") {
+        return;
+    }
+    let valid = |value: &serde_json::Value| value.as_f64().filter(|n| n.is_finite() && *n >= 0.0);
+    let Some(mut total) = valid(&reported["cost"]) else {
+        return;
+    };
+    match reported["is_byok"].as_bool() {
+        Some(false) => (),
+        Some(true) => {
+            let details = &reported["cost_details"];
+            let Some(value) = details.get("upstream_inference_cost") else {
+                return;
+            };
+            let upstream = if value.is_null() {
+                valid(&details["upstream_inference_prompt_cost"])
+                    .zip(valid(&details["upstream_inference_completions_cost"]))
+                    .map(|(a, b)| a + b)
+            } else {
+                valid(value)
+            };
+            let Some(upstream) = upstream else { return };
+            total += upstream;
+        }
+        None => return,
+    }
+    if total.is_finite() {
+        usage.cost.total = total;
+        usage.cost.total_from_provider = Some(true);
+    }
 }
 
 #[cfg(test)]
@@ -58,6 +98,27 @@ mod tests {
             tiers: None,
         };
         model
+    }
+
+    #[test]
+    fn uses_upstream_cost_only_when_billing_details_are_complete() {
+        use serde_json::json;
+        let mut m = model();
+        m.provider = "openrouter".into();
+        let mut usage = Usage::default();
+        let reported = json!({"cost":0.2,"is_byok":true,"cost_details":{"upstream_inference_cost":null, "upstream_inference_prompt_cost":0.3, "upstream_inference_completions_cost":0.5}});
+        apply_openrouter_reported_cost(&m, &mut usage, &reported);
+        assert_eq!(usage.cost.total, 1.0);
+        assert_eq!(usage.cost.total_from_provider, Some(true));
+        calculate_cost(&m, &mut usage);
+        apply_openrouter_reported_cost(
+            &m,
+            &mut usage,
+            &json!({"cost":0.2,"is_byok":true,"cost_details":{}}),
+        );
+        assert_eq!(usage.cost.total_from_provider, Some(false));
+        apply_openrouter_reported_cost(&m, &mut usage, &json!({"cost":0,"is_byok":false}));
+        assert_eq!(usage.cost.total_from_provider, Some(true));
     }
 
     #[test]
