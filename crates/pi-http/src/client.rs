@@ -229,6 +229,10 @@ impl HttpClient {
         .await
     }
 
+    #[allow(
+        clippy::result_large_err,
+        reason = "The retry API accepts an owned AttemptFailure with its HTTP error and response headers"
+    )]
     async fn post_json_reporting(&self, req: JsonRequest) -> Result<HttpResponse, AttemptFailure> {
         let response = self.send(&req).await.map_err(AttemptFailure::new)?;
         let status = response.status().as_u16();
@@ -250,6 +254,10 @@ impl HttpClient {
     }
 
     /// Open an SSE stream, retaining response headers on failed HTTP attempts.
+    #[allow(
+        clippy::result_large_err,
+        reason = "The retry API accepts an owned AttemptFailure with its HTTP error and response headers"
+    )]
     pub async fn post_sse_reporting(
         &self,
         req: JsonRequest,

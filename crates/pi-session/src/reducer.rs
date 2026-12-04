@@ -878,8 +878,7 @@ pub fn reduce_lane_state(input: &LaneReductionInput) -> Corrupt<LaneReductionRes
 
     let newest_attempt = operation_records
         .iter()
-        .filter(|record| matches!(record.payload, RecordPayload::StepAttempt(_)))
-        .next_back()
+        .rfind(|record| matches!(record.payload, RecordPayload::StepAttempt(_)))
         .copied();
     let step = newest_attempt
         .and_then(LaneRecord::as_step_attempt)

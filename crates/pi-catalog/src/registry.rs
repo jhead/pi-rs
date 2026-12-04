@@ -164,10 +164,7 @@ impl ModelFilter {
                 return false;
             }
         }
-        if self.runnable_only && !has_api(&model.api) {
-            return false;
-        }
-        true
+        !self.runnable_only || has_api(&model.api)
     }
 }
 
