@@ -172,17 +172,27 @@ impl ByteTransport for UnixByteTransport {
         let length = chunk.len() as u64;
         // Reserve eagerly so a caller that queues several writes before
         // awaiting any of them still sees the budget shrink.
-        let reserved =
-            self.pending_bytes
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |pending| {
-                    (pending + length <= self.max_pending_bytes).then_some(pending + length)
+        let mut pending = self.pending_bytes.load(Ordering::SeqCst);
+        loop {
+            let Some(total) = pending
+                .checked_add(length)
+                .filter(|&total| total <= self.max_pending_bytes)
+            else {
+                return Box::pin(async {
+                    Err(TransportError::new(
+                        "Unix transport exceeded its pending byte limit",
+                    ))
                 });
-        if reserved.is_err() {
-            return Box::pin(async {
-                Err(TransportError::new(
-                    "Unix transport exceeded its pending byte limit",
-                ))
-            });
+            };
+            match self.pending_bytes.compare_exchange_weak(
+                pending,
+                total,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => break,
+                Err(current) => pending = current,
+            }
         }
 
         let (done, wait) = oneshot::channel();

@@ -577,17 +577,27 @@ impl ByteConnection for UnixByteConnection {
             return Box::pin(async { Err(TransportError::new("Unix connection is closed")) });
         }
         let length = chunk.len() as u64;
-        let reserved =
-            self.pending_bytes
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |pending| {
-                    (pending + length <= self.max_pending_bytes).then_some(pending + length)
+        let mut pending = self.pending_bytes.load(Ordering::SeqCst);
+        loop {
+            let Some(total) = pending
+                .checked_add(length)
+                .filter(|&total| total <= self.max_pending_bytes)
+            else {
+                return Box::pin(async {
+                    Err(TransportError::new(
+                        "Unix connection exceeded its pending byte limit",
+                    ))
                 });
-        if reserved.is_err() {
-            return Box::pin(async {
-                Err(TransportError::new(
-                    "Unix connection exceeded its pending byte limit",
-                ))
-            });
+            };
+            match self.pending_bytes.compare_exchange_weak(
+                pending,
+                total,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => break,
+                Err(current) => pending = current,
+            }
         }
         let (done, wait) = tokio::sync::oneshot::channel();
         let queued = self
