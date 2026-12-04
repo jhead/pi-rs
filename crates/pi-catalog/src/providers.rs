@@ -458,7 +458,12 @@ pub fn builtin_providers() -> Vec<Provider> {
             name: "OpenAI",
             base_url: Some("https://api.openai.com/v1"),
             apis: &[Api::OpenAiResponses],
-            auth: || api_key("OpenAI API key", &["OPENAI_API_KEY"]),
+            auth: || {
+                api_key("OpenAI API key", &["OPENAI_API_KEY"]).with_oauth(
+                    OAuthAuthInfo::subscription("OpenAI (ChatGPT subscription)")
+                        .login_label("Sign in with ChatGPT"),
+                )
+            },
             dynamic: false,
         },
         Builtin {

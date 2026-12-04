@@ -13,14 +13,15 @@ use parking_lot::RwLock;
 
 use crate::http::OAuthHttp;
 use crate::oauth::{
-    AnthropicOAuth, GitHubCopilotOAuth, KimiCodingOAuth, MetaOAuth, OpenAICodexOAuth,
-    OpenRouterOAuth, RadiusOAuth, XaiOAuth,
+    AnthropicOAuth, GitHubCopilotOAuth, KimiCodingOAuth, MetaOAuth, OpenAIChatGPTOAuth,
+    OpenAICodexOAuth, OpenRouterOAuth, RadiusOAuth, XaiOAuth,
 };
 use crate::provider_auth::OAuthFlow;
 
 /// Provider ids with a built-in OAuth flow, in the order upstream lists them.
 pub const BUILT_IN_OAUTH_PROVIDERS: &[&str] = &[
     "anthropic",
+    "openai",
     "openai-codex",
     "github-copilot",
     "openrouter",
@@ -62,6 +63,10 @@ impl OAuthFlows {
         Arc::new(AnthropicOAuth::new(self.http.clone()))
     }
 
+    pub fn openai_chatgpt(&self) -> Arc<dyn OAuthFlow> {
+        Arc::new(OpenAIChatGPTOAuth::new(self.http.clone()))
+    }
+
     pub fn openai_codex(&self) -> Arc<dyn OAuthFlow> {
         Arc::new(OpenAICodexOAuth::new(self.http.clone()))
     }
@@ -100,6 +105,7 @@ impl OAuthFlows {
         }
         Some(match provider_id {
             "anthropic" => self.anthropic(),
+            "openai" => self.openai_chatgpt(),
             "openai-codex" => self.openai_codex(),
             "github-copilot" => self.github_copilot(),
             "openrouter" => self.openrouter(),
@@ -158,6 +164,7 @@ mod tests {
         let flows = OAuthFlows::default();
         for flow in [
             flows.anthropic(),
+            flows.openai_chatgpt(),
             flows.openai_codex(),
             flows.github_copilot(),
             flows.kimi_coding(),

@@ -90,6 +90,10 @@ pub struct LoginContext {
     /// Opt-in. Off by default because the Swift host normally owns the browser
     /// round-trip and hands the redirect back through `prompt_manual_code`.
     pub local_callback_server: bool,
+    /// Display name to identify the embedding application to the OAuth provider.
+    pub agent_name: Option<String>,
+    /// A stable UUID assigned by the host to this installation.
+    pub device_id: Option<String>,
 }
 
 impl LoginContext {
@@ -98,6 +102,8 @@ impl LoginContext {
             interaction,
             signal: AbortSignal::never(),
             local_callback_server: false,
+            agent_name: None,
+            device_id: None,
         }
     }
 

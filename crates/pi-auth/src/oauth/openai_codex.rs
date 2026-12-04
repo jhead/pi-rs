@@ -345,7 +345,7 @@ impl OpenAICodexOAuth {
                 .append_pair("state", &state)
                 .append_pair("id_token_add_organizations", "true")
                 .append_pair("codex_cli_simplified_flow", "true")
-                .append_pair("originator", "pi");
+                .append_pair("originator", ctx.agent_name.as_deref().unwrap_or("pi"));
             url.to_string()
         };
 
