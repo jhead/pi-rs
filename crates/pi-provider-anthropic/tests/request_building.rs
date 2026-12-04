@@ -301,6 +301,55 @@ async fn only_strict_tools_send_the_full_input_schema() {
 }
 
 #[tokio::test]
+async fn non_strict_tools_preserve_dialects_references_and_extra_property_rules() {
+    let schema = json!({
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object", "properties": { "file": { "$ref":"#/$defs/file" } },
+        "$defs": { "file": { "type":"string" } }, "required": ["file"],
+        "additionalProperties": false
+    });
+    let tool = Tool {
+        parameters: schema.clone(),
+        ..Tool::no_params("lookup", "")
+    };
+    let (body, _) = capture_request(
+        &adaptive_model(ModelCompat::default()),
+        &user_context("hi").with_tools(vec![tool]),
+        &options_with_key(),
+    )
+    .await;
+    assert_eq!(tools_of(&body)[0]["input_schema"], schema);
+}
+
+#[tokio::test]
+async fn preferred_strict_tools_fall_back_for_unsupported_nested_keywords() {
+    let tool = Tool {
+        parameters: json!({"type":"object", "properties":{"n":{"type":"number","maximum":3}}}),
+        constrained_sampling: Some(ConstrainedSampling::Config(
+            ConstrainedSamplingConfig::JsonSchema {
+                strict: StrictMode::Prefer,
+            },
+        )),
+        ..Tool::no_params("lookup", "")
+    };
+    let model = adaptive_model(ModelCompat {
+        supports_strict_tools: Some(true),
+        ..Default::default()
+    });
+    let (body, _) = capture_request(
+        &model,
+        &user_context("hi").with_tools(vec![tool]),
+        &options_with_key(),
+    )
+    .await;
+    assert!(tools_of(&body)[0].get("strict").is_none());
+    assert_eq!(
+        tools_of(&body)[0]["input_schema"]["properties"]["n"]["maximum"],
+        3
+    );
+}
+
+#[tokio::test]
 async fn strict_required_tools_fail_when_strict_mode_is_unsupported() {
     let tool = Tool {
         name: "lookup".into(),

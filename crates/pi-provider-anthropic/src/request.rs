@@ -17,7 +17,7 @@ use pi_core::AiError;
 use crate::deferred_tools::split_deferred_tools;
 use crate::options::{AnthropicOptions, AnthropicThinkingDisplay};
 use pi_provider_common::constrained_sampling::{
-    json_schema_tool_parameters, resolve_json_schema_strict_sampling,
+    json_schema_tool_parameters, resolve_strict_sampling_with,
 };
 use pi_provider_common::transform_messages::transform_messages;
 
@@ -514,7 +514,37 @@ fn legacy_input_schema(parameters: &Value) -> Map<String, Value> {
             .cloned()
             .unwrap_or_else(|| Value::Array(Vec::new())),
     );
+    for key in ["additionalProperties", "$schema", "$defs", "definitions"] {
+        if let Some(value) = parameters.get(key) {
+            legacy.insert(key.into(), value.clone());
+        }
+    }
     legacy
+}
+
+fn unsupported_strict_keyword(key: &str, value: &Value) -> bool {
+    match key {
+        "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" | "multipleOf"
+        | "maxItems" | "uniqueItems" | "minContains" | "maxContains" | "minProperties"
+        | "maxProperties" => true,
+        "minItems" => !matches!(value.as_f64(), Some(0.0 | 1.0)),
+        "format" => !matches!(
+            value.as_str(),
+            Some(
+                "date-time"
+                    | "time"
+                    | "date"
+                    | "duration"
+                    | "email"
+                    | "hostname"
+                    | "uri"
+                    | "ipv4"
+                    | "ipv6"
+                    | "uuid"
+            )
+        ),
+        _ => false,
+    }
 }
 
 fn convert_tools(
@@ -527,7 +557,11 @@ fn convert_tools(
 ) -> Result<Vec<Value>, AiError> {
     let mut out = Vec::with_capacity(tools.len());
     for (index, tool) in tools.iter().enumerate() {
-        let strict = resolve_json_schema_strict_sampling(tool, supports_strict_tools)?;
+        let strict = resolve_strict_sampling_with(
+            tool,
+            supports_strict_tools,
+            Some(unsupported_strict_keyword),
+        )?;
         let parameters = json_schema_tool_parameters(tool, strict);
         let legacy = legacy_input_schema(&parameters);
         let input_schema = if strict == Some(true) {

@@ -93,7 +93,12 @@ fn schema_allows_null(schema: &Value) -> bool {
     matches!(obj.get("anyOf"), Some(Value::Array(variants)) if variants.iter().any(schema_allows_null))
 }
 
-fn make_node_strict(schema: &mut Value) -> Result<(), UnsupportedStrictJsonSchema> {
+type UnsupportedKeyword = fn(&str, &Value) -> bool;
+
+fn make_node_strict(
+    schema: &mut Value,
+    unsupported: Option<UnsupportedKeyword>,
+) -> Result<(), UnsupportedStrictJsonSchema> {
     if !is_schema_object(schema) {
         return Err(UnsupportedStrictJsonSchema(
             "boolean schemas are unsupported".into(),
@@ -101,6 +106,18 @@ fn make_node_strict(schema: &mut Value) -> Result<(), UnsupportedStrictJsonSchem
     }
     for key in UNSUPPORTED_STRICT_SCHEMA_KEYS {
         if schema.get(key).is_some() {
+            return Err(UnsupportedStrictJsonSchema(format!(
+                "{key} schemas are unsupported"
+            )));
+        }
+    }
+
+    if let Some(check) = unsupported {
+        if let Some(key) = schema
+            .as_object()
+            .and_then(|obj| obj.iter().find(|(key, value)| check(key, value)))
+            .map(|(key, _)| key)
+        {
             return Err(UnsupportedStrictJsonSchema(format!(
                 "{key} schemas are unsupported"
             )));
@@ -124,7 +141,7 @@ fn make_node_strict(schema: &mut Value) -> Result<(), UnsupportedStrictJsonSchem
                     "object and array unions are unsupported".into(),
                 ));
             }
-            make_node_strict(variant)?;
+            make_node_strict(variant, unsupported)?;
         }
     }
 
@@ -134,7 +151,7 @@ fn make_node_strict(schema: &mut Value) -> Result<(), UnsupportedStrictJsonSchem
                 "tuple schemas are unsupported".into(),
             ));
         }
-        make_node_strict(items)?;
+        make_node_strict(items, unsupported)?;
     }
 
     let is_object_schema = schema.get("type").and_then(Value::as_str) == Some("object");
@@ -198,7 +215,7 @@ fn make_node_strict(schema: &mut Value) -> Result<(), UnsupportedStrictJsonSchem
     if let Some(Value::Object(properties)) = schema.get_mut("properties") {
         for key in property_names.clone() {
             let property = properties.get_mut(&key).expect("key came from this map");
-            make_node_strict(property)?;
+            make_node_strict(property, unsupported)?;
             if !required.contains(&key) && !schema_allows_null(property) {
                 let widened = serde_json::json!({
                     "anyOf": [property.clone(), { "type": "null" }]
@@ -219,13 +236,20 @@ fn make_node_strict(schema: &mut Value) -> Result<(), UnsupportedStrictJsonSchem
 
 /// Port of `makeStrictJsonSchema`.
 pub fn make_strict_json_schema(schema: &Value) -> Result<Value, UnsupportedStrictJsonSchema> {
+    strict_schema(schema, None)
+}
+
+fn strict_schema(
+    schema: &Value,
+    unsupported: Option<UnsupportedKeyword>,
+) -> Result<Value, UnsupportedStrictJsonSchema> {
     let mut cloned = schema.clone();
     if !is_schema_object(&cloned) {
         return Err(UnsupportedStrictJsonSchema(
             "root schema must have type object".into(),
         ));
     }
-    make_node_strict(&mut cloned)?;
+    make_node_strict(&mut cloned, unsupported)?;
     if cloned.get("type").and_then(Value::as_str) != Some("object") {
         return Err(UnsupportedStrictJsonSchema(
             "root schema must have type object".into(),
@@ -252,6 +276,15 @@ pub fn resolve_json_schema_strict_sampling(
     tool: &Tool,
     supports_strict_mode: bool,
 ) -> Result<Option<bool>, AiError> {
+    resolve_strict_sampling_with(tool, supports_strict_mode, None)
+}
+
+/// Apply a provider's additional restrictions while walking the tool schema.
+pub fn resolve_strict_sampling_with(
+    tool: &Tool,
+    supports_strict_mode: bool,
+    unsupported: Option<fn(&str, &Value) -> bool>,
+) -> Result<Option<bool>, AiError> {
     let Some(ConstrainedSampling::Config(ConstrainedSamplingConfig::JsonSchema { strict })) =
         &tool.constrained_sampling
     else {
@@ -259,7 +292,7 @@ pub fn resolve_json_schema_strict_sampling(
     };
 
     if supports_strict_mode {
-        return match make_strict_json_schema(&tool.parameters) {
+        return match strict_schema(&tool.parameters, unsupported) {
             Ok(_) => Ok(Some(true)),
             Err(err) => {
                 if *strict != StrictMode::Require {
