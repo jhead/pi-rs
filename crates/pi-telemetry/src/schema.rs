@@ -334,6 +334,8 @@ impl SpanDefinition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TelemetrySchema {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub metrics: BTreeMap<String, crate::MetricDefinition>,
     pub version: u32,
     #[serde(default)]
     pub spans: BTreeMap<String, SpanDefinition>,
@@ -343,6 +345,7 @@ impl TelemetrySchema {
     pub fn new(version: u32) -> Self {
         Self {
             version,
+            metrics: BTreeMap::new(),
             spans: BTreeMap::new(),
         }
     }
@@ -365,6 +368,26 @@ impl TelemetrySchema {
     /// time: closed-set values must match the declared attribute type, and
     /// `values` / `elementValues` must be used on scalars / arrays respectively.
     pub fn validate(&self) -> Result<(), TelemetryError> {
+        for (metric_name, metric) in &self.metrics {
+            for (name, attribute) in &metric.attributes {
+                validate_definition(metric_name, name, &attribute.definition)?;
+                if attribute.definition.cardinality == Some(AttributeCardinality::High) {
+                    return Err(invalid_schema(format!(
+                        "metric {metric_name} declares a high-cardinality attribute {name}"
+                    )));
+                }
+            }
+            if let Some(boundaries) = &metric.boundaries {
+                if metric.kind != crate::MetricKind::Histogram
+                    || boundaries.iter().any(|b| !b.is_finite())
+                    || boundaries.windows(2).any(|pair| pair[0] >= pair[1])
+                {
+                    return Err(invalid_schema(format!(
+                        "invalid histogram boundaries for {metric_name}"
+                    )));
+                }
+            }
+        }
         for (span_name, span) in &self.spans {
             for (name, attribute) in &span.start_attributes {
                 validate_definition(span_name, name, &attribute.definition)?;
@@ -651,6 +674,9 @@ impl TypedSpan {
 }
 
 impl TelemetryContext for TypedSpan {
+    fn metrics(&self) -> Option<Arc<dyn crate::TelemetryMetrics>> {
+        self.guard.metrics()
+    }
     fn carrier(&self) -> Option<crate::TelemetryCarrier> {
         self.guard.carrier()
     }

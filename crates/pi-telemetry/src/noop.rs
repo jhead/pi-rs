@@ -17,12 +17,26 @@ use crate::{
 pub struct NoopTelemetryContext;
 
 impl TelemetryContext for NoopTelemetryContext {
+    fn propagation(&self) -> Option<Arc<dyn crate::TelemetryPropagation>> {
+        Some(singleton().clone())
+    }
+    fn metrics(&self) -> Option<Arc<dyn crate::TelemetryMetrics>> {
+        Some(singleton().clone())
+    }
+
     fn start_span(&self, _options: SpanOptions) -> Span {
         noop_span()
     }
 }
 
 impl TelemetrySpan for NoopTelemetryContext {
+    fn propagation(&self) -> Option<Arc<dyn crate::TelemetryPropagation>> {
+        Some(singleton().clone())
+    }
+    fn metrics(&self) -> Option<Arc<dyn crate::TelemetryMetrics>> {
+        Some(singleton().clone())
+    }
+
     fn start_span(&self, _options: SpanOptions) -> Span {
         noop_span()
     }
@@ -50,4 +64,17 @@ pub fn noop_span() -> Span {
 /// The shared no-op context, upstream's `NOOP_TELEMETRY_CONTEXT`.
 pub fn noop_telemetry_context() -> Arc<dyn TelemetryContext> {
     singleton().clone()
+}
+
+impl crate::TelemetryPropagation for NoopTelemetryContext {
+    fn inject(&self, _context: &dyn TelemetryContext) -> Option<crate::TelemetryCarrier> {
+        None
+    }
+    fn extract(&self, _carrier: Option<crate::TelemetryCarrier>) -> Arc<dyn TelemetryContext> {
+        noop_telemetry_context()
+    }
+}
+
+impl crate::TelemetryMetrics for NoopTelemetryContext {
+    fn record(&self, _measurement: crate::RecordedMeasurement) {}
 }

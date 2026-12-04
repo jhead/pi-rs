@@ -56,6 +56,7 @@ struct SpanRecord {
 #[derive(Debug, Default)]
 struct State {
     spans: Vec<SpanRecord>,
+    measurements: Vec<(u64, crate::RecordedMeasurement)>,
     scope: String,
     next_span_id: u64,
     next_end_sequence: u64,
@@ -65,6 +66,7 @@ impl State {
     fn new() -> Self {
         Self {
             spans: Vec::new(),
+            measurements: Vec::new(),
             scope: uuid::Uuid::new_v4().to_string(),
             next_span_id: 1,
             next_end_sequence: 1,
@@ -174,6 +176,16 @@ impl InMemoryTelemetryContext {
             .collect()
     }
 
+    /// Detached measurements in recording order.
+    pub fn measurements(&self) -> Vec<crate::RecordedMeasurement> {
+        self.state
+            .lock()
+            .measurements
+            .iter()
+            .map(|(_, m)| m.clone())
+            .collect()
+    }
+
     /// This adapter as a shared context handle.
     pub fn as_context(&self) -> Arc<dyn TelemetryContext> {
         Arc::new(self.clone())
@@ -214,7 +226,23 @@ impl TelemetryPropagation for InMemoryTelemetryContext {
     }
 }
 
+impl crate::TelemetryMetrics for InMemoryTelemetryContext {
+    fn record(&self, measurement: crate::RecordedMeasurement) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let interval_ms = now.as_secs() / 10 * 10_000;
+        self.state
+            .lock()
+            .measurements
+            .push((interval_ms, measurement));
+    }
+}
+
 impl TelemetryContext for InMemoryTelemetryContext {
+    fn metrics(&self) -> Option<Arc<dyn crate::TelemetryMetrics>> {
+        Some(Arc::new(self.clone()))
+    }
     fn carrier(&self) -> Option<TelemetryCarrier> {
         self.parent.clone()
     }
@@ -240,6 +268,9 @@ struct InMemorySpan {
 }
 
 impl TelemetrySpan for InMemorySpan {
+    fn metrics(&self) -> Option<Arc<dyn crate::TelemetryMetrics>> {
+        self.recorder.metrics()
+    }
     fn carrier(&self) -> Option<TelemetryCarrier> {
         self.recorder
             .state

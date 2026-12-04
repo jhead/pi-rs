@@ -43,6 +43,11 @@ use serde::{Deserialize, Serialize};
 
 pub mod error;
 pub mod memory;
+pub mod metrics;
+pub use metrics::{
+    InstrumentOptions, MetricDefinition, MetricInstrument, MetricKind, RecordedMeasurement,
+    TelemetryMetrics,
+};
 pub mod noop;
 pub mod propagation;
 pub use propagation::{SpanLink, TelemetryCarrier, TelemetryPropagation};
@@ -312,6 +317,9 @@ pub enum SpanOutcome {
 /// live [`Span`] also implements it, which is how explicit parentage is
 /// propagated (upstream: `TelemetrySpan extends TelemetryContext`).
 pub trait TelemetryContext: Send + Sync + 'static {
+    fn metrics(&self) -> Option<Arc<dyn TelemetryMetrics>> {
+        None
+    }
     fn carrier(&self) -> Option<TelemetryCarrier> {
         None
     }
@@ -330,6 +338,9 @@ pub trait TelemetryContext: Send + Sync + 'static {
 /// Every method is passive: it must not panic, must ignore payloads it cannot
 /// use, and must be inert once the span has been settled by [`TelemetrySpan::end`].
 pub trait TelemetrySpan: Send + Sync + 'static {
+    fn metrics(&self) -> Option<Arc<dyn TelemetryMetrics>> {
+        None
+    }
     fn carrier(&self) -> Option<TelemetryCarrier> {
         None
     }
@@ -394,6 +405,9 @@ impl Span {
 }
 
 impl TelemetryContext for Span {
+    fn metrics(&self) -> Option<Arc<dyn TelemetryMetrics>> {
+        self.0.metrics()
+    }
     fn carrier(&self) -> Option<TelemetryCarrier> {
         self.0.carrier()
     }
@@ -463,6 +477,9 @@ impl SpanGuard {
 }
 
 impl TelemetryContext for SpanGuard {
+    fn metrics(&self) -> Option<Arc<dyn TelemetryMetrics>> {
+        self.span.metrics()
+    }
     fn carrier(&self) -> Option<TelemetryCarrier> {
         self.span.carrier()
     }
