@@ -986,7 +986,7 @@ async fn consume(
 ) -> Result<(), StreamError> {
     // Index of the open text/thinking block, if any.
     let mut current: Option<usize> = None;
-    // Insertion-ordered `${id}:${index}` -> content index.
+    // Mistral can omit the id on later fragments. Prefer a supplied index.
     let mut tool_blocks: Vec<(String, usize)> = Vec::new();
     let mut tool_args: Vec<String> = Vec::new();
 
@@ -1118,6 +1118,9 @@ async fn consume(
                     }
                     "text" => {
                         let delta = item.text.unwrap_or_default();
+                        if delta.is_empty() {
+                            continue;
+                        }
                         let is_text = current.is_some_and(|index| {
                             matches!(output.content.get(index), Some(AssistantContent::Text(_)))
                         });
@@ -1156,7 +1159,9 @@ async fn consume(
                 Some(id) if !id.is_empty() && id != "null" => id.to_string(),
                 _ => derive_tool_call_id(&format!("toolcall:{}", tool_call.index.unwrap_or(0)), 0),
             };
-            let key = format!("{call_id}:{}", tool_call.index.unwrap_or(0));
+            let key = tool_call
+                .index
+                .map_or_else(|| format!("id:{call_id}"), |i| format!("index:{i}"));
 
             let slot = match tool_blocks.iter().position(|(k, _)| *k == key) {
                 Some(slot) => slot,
