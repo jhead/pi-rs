@@ -63,7 +63,7 @@ where
     F: FnOnce(PathBuf) -> Fut,
     Fut: std::future::Future<Output = SessionResult<()>>,
 {
-    let temp_path = PathBuf::from(format!("{}.tmp", destination.display()));
+    let temp_path = destination.with_extension(format!("{}.tmp", pi_core::uuidv7()));
     let result = populate(temp_path.clone()).await;
     let result = match result {
         Ok(()) => tokio::fs::rename(&temp_path, destination)
@@ -80,6 +80,17 @@ where
         let _ = tokio::fs::remove_file(&temp_path).await;
     }
     result
+}
+
+async fn write_header(path: &Path, header: &JsonlV4Header) -> SessionResult<()> {
+    tokio::fs::write(path, encode_header(header))
+        .await
+        .map_err(|error| {
+            io_error(
+                format!("Failed to initialize session {}", path.display()),
+                &error,
+            )
+        })
 }
 
 async fn append_text(path: &Path, text: &str) -> SessionResult<()> {
@@ -128,14 +139,10 @@ impl JsonlSessionStorage {
     }
 
     pub async fn create(path: &Path, header: &JsonlV4Header) -> SessionResult<JsonlSessionStorage> {
-        tokio::fs::write(path, encode_header(header))
-            .await
-            .map_err(|error| {
-                io_error(
-                    format!("Failed to initialize session {}", path.display()),
-                    &error,
-                )
-            })?;
+        publish_file_atomically(path, |temp_path| async move {
+            write_header(&temp_path, header).await
+        })
+        .await?;
         let modified_at = modified_at_ms(path).await?;
         Ok(JsonlSessionStorage {
             metadata: metadata_from_header(header, &path.display().to_string(), modified_at),
@@ -227,8 +234,8 @@ impl JsonlSessionStorage {
     ) -> SessionResult<JsonlSessionStorage> {
         let mutations = self.state.lock().await.create_fork_mutations(options)?;
         publish_file_atomically(path, |temp_path| async move {
-            let target = JsonlSessionStorage::create(&temp_path, header).await?;
-            let mut state = target.state.lock().await;
+            write_header(&temp_path, header).await?;
+            let mut state = SessionState::new();
             for mutation in &mutations {
                 append_text(&temp_path, &encode_mutation(mutation)?).await?;
                 state.apply_mutation(mutation)?;
