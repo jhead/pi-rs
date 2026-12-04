@@ -251,6 +251,8 @@ pub struct GenerateContentResponse {
     #[serde(default)]
     pub candidates: Option<Vec<Candidate>>,
     #[serde(default)]
+    pub prompt_feedback: Option<Value>,
+    #[serde(default)]
     pub usage_metadata: Option<UsageMetadata>,
     #[serde(default)]
     pub response_id: Option<String>,

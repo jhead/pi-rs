@@ -27,7 +27,6 @@ use crate::wire::GoogleThinkingLevel;
 use pi_provider_common::simple_options::build_base_options;
 
 pub const API: &str = "google-generative-ai";
-const STREAM_ENDED_MESSAGE: &str = "Google stream ended without a finish reason";
 
 /// The `google-generative-ai` adapter.
 #[derive(Clone)]
@@ -118,7 +117,7 @@ impl ApiClient for GoogleGenerativeAiClient {
         };
         Ok(start_stream(
             API,
-            STREAM_ENDED_MESSAGE,
+            "Google",
             self.http.clone(),
             model,
             options,

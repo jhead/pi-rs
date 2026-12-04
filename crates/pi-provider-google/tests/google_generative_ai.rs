@@ -241,11 +241,27 @@ async fn a_stream_without_a_finish_reason_is_an_error() {
             "text_start#0",
             "text_delta#0 \"partial\"",
             "text_end#0 \"partial\"",
-            "error Error \"Google stream ended without a finish reason\"",
+            "error Error \"Google stream ended without a finish reason after receiving 1 chunk\"",
         ]
     );
     // The partial content survives on the error message.
     assert_eq!(terminal(&events).text(), "partial");
+}
+
+#[tokio::test]
+async fn reports_prompt_feedback_when_there_are_no_candidates() {
+    let server = mock_stream("blocked_prompt.sse").await;
+    let model = gemini_model(&base_url(&server), MODEL_ID);
+    let client = GoogleGenerativeAiClient::with_http_client(http_client());
+    let stream = client.stream(&model, &context(), &options()).await.unwrap();
+    let (_, events) = collect_events(stream).await;
+    assert_eq!(
+        events,
+        vec![
+            "start",
+            r#"error Error "Google prompt blocked: SAFETY. Safety rating: HARM_CATEGORY_DANGEROUS_CONTENT (HIGH)""#
+        ]
+    );
 }
 
 #[tokio::test]

@@ -266,7 +266,7 @@ impl StreamState {
 /// the returned stream with an `error` event carrying the partial message.
 pub(crate) fn start_stream(
     api: &'static str,
-    stream_ended_message: &'static str,
+    provider_name: &'static str,
     http: Arc<HttpClient>,
     model: Model,
     options: StreamOptions,
@@ -276,7 +276,7 @@ pub(crate) fn start_stream(
     tokio::spawn(async move {
         run(
             api,
-            stream_ended_message,
+            provider_name,
             http,
             model,
             options,
@@ -290,7 +290,7 @@ pub(crate) fn start_stream(
 
 async fn run(
     api: &'static str,
-    stream_ended_message: &'static str,
+    provider_name: &'static str,
     http: Arc<HttpClient>,
     model: Model,
     options: StreamOptions,
@@ -305,7 +305,7 @@ async fn run(
 
     match run_inner(
         &mut state,
-        stream_ended_message,
+        provider_name,
         &http,
         &model,
         &options,
@@ -345,7 +345,7 @@ async fn run(
 /// The `try` body of upstream's IIFE. `Err(String)` is the thrown error message.
 async fn run_inner(
     state: &mut StreamState,
-    stream_ended_message: &'static str,
+    provider_name: &'static str,
     http: &HttpClient,
     model: &Model,
     options: &StreamOptions,
@@ -404,6 +404,8 @@ async fn run_inner(
     }
 
     let mut body = response.body;
+    let mut chunks = 0;
+    let mut prompt_block = None;
     loop {
         let next = tokio::select! {
             biased;
@@ -428,7 +430,20 @@ async fn run_inner(
             }
         }
 
-        if state.output.response_id.is_none() {
+        chunks += 1;
+        if prompt_block.is_none() {
+            prompt_block = chunk
+                .prompt_feedback
+                .as_ref()
+                .and_then(|feedback| prompt_block_error(provider_name, feedback));
+        }
+        if state
+            .output
+            .response_id
+            .as_deref()
+            .unwrap_or_default()
+            .is_empty()
+        {
             state.output.response_id = chunk.response_id.clone();
         }
         if state.output.response_model.is_none() {
@@ -489,7 +504,10 @@ async fn run_inner(
         return Err("Request was aborted".to_string());
     }
     match state.output.stop_reason {
-        StopReason::Pending => Err(stream_ended_message.to_string()),
+        StopReason::Pending => Err(prompt_block.unwrap_or_else(|| {
+            let label = if chunks == 1 { "chunk" } else { "chunks" };
+            format!("{provider_name} stream ended without a finish reason after receiving {chunks} {label}")
+        })),
         StopReason::Aborted | StopReason::Error => Err(state
             .output
             .raw_stop_reason
@@ -501,6 +519,40 @@ async fn run_inner(
         StopReason::ToolUse => Ok(DoneReason::ToolUse),
         StopReason::Deferred => Ok(DoneReason::Deferred),
     }
+}
+
+fn prompt_block_error(provider_name: &str, feedback: &Value) -> Option<String> {
+    let reason = feedback["blockReason"].as_str().filter(|s| !s.is_empty())?;
+    let mut details = vec![format!("{provider_name} prompt blocked: {reason}")];
+    if let Some(message) = feedback["blockReasonMessage"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+    {
+        details.push(message.to_owned());
+    }
+    if let Some(ratings) = feedback["safetyRatings"].as_array() {
+        let labels: Vec<String> = ratings
+            .iter()
+            .filter_map(|rating| {
+                let category = rating["category"].as_str().filter(|s| !s.is_empty())?;
+                Some(
+                    match rating["probability"].as_str().filter(|s| !s.is_empty()) {
+                        Some(probability) => format!("{category} ({probability})"),
+                        None => category.to_owned(),
+                    },
+                )
+            })
+            .collect();
+        if !labels.is_empty() {
+            let label = if labels.len() == 1 {
+                "rating"
+            } else {
+                "ratings"
+            };
+            details.push(format!("Safety {label}: {}", labels.join(", ")));
+        }
+    }
+    Some(details.join(". "))
 }
 
 /// Reproduce the SDK's mid-stream error text: `got status: {status}. {chunk}`.

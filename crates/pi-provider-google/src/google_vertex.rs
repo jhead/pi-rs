@@ -31,7 +31,7 @@ use crate::wire::GoogleThinkingLevel;
 use pi_provider_common::simple_options::build_base_options;
 
 pub const API: &str = "google-vertex";
-const STREAM_ENDED_MESSAGE: &str = "Google Vertex stream ended without a finish reason";
+
 const API_VERSION: &str = "v1";
 /// A stored credential can carry this instead of a real key when the user
 /// picked ADC; it must not be sent as an API key.
@@ -276,7 +276,7 @@ impl ApiClient for GoogleVertexClient {
         };
         Ok(start_stream(
             API,
-            STREAM_ENDED_MESSAGE,
+            "Google Vertex",
             self.http.clone(),
             model,
             options,
