@@ -793,6 +793,25 @@ async fn aborts_while_waiting_for_the_response() {
 }
 
 #[tokio::test]
+async fn response_headers_release_the_mistral_deadline() {
+    let server = sse_server("mistral_plain_text.sse").await;
+    let mut options = key_options();
+    options.request.timeout_ms = Some(500);
+    options.request.on_response = Some(Arc::new(|_, _| {
+        // Let the header deadline expire before the adapter consumes the body.
+        std::thread::sleep(Duration::from_millis(550));
+    }));
+    let events = drain(
+        MistralConversationsApi::new()
+            .stream(&model(&server.uri()), &user_context("hi"), &options)
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(terminal(&events).stop_reason, StopReason::Stop);
+}
+
+#[tokio::test]
 async fn applies_the_request_timeout() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

@@ -901,9 +901,9 @@ async fn drive(
         headers: build_headers(model, &api_key, options),
         body: to_wire_payload(&payload),
         signal: options.request.signal.clone(),
-        timeout: Some(Duration::from_millis(
+        timeout: Some(http_stream::StreamTimeout::Headers(Duration::from_millis(
             options.request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
-        )),
+        ))),
     };
 
     let mut response = match http_stream::post_sse(http, request).await {

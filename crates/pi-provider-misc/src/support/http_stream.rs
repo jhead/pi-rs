@@ -59,15 +59,19 @@ impl TransportFailure {
     }
 }
 
+/// Providers disagree on whether their timeout includes streamed output.
+pub enum StreamTimeout {
+    Headers(Duration),
+    WholeRequest(Duration),
+}
+
 /// A POST that expects `text/event-stream` back.
 pub struct SseRequest {
     pub url: String,
     pub headers: OwnedHeaders,
     pub body: Value,
     pub signal: Option<AbortSignal>,
-    /// Deadline for the whole exchange, headers *and* body, matching upstream's
-    /// `AbortSignal.timeout()` which stays attached to the body reader.
-    pub timeout: Option<Duration>,
+    pub timeout: Option<StreamTimeout>,
 }
 
 /// A live SSE response. Events are pulled one at a time so the caller can
@@ -78,7 +82,6 @@ pub struct SseStreamResponse {
     body: Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>> + Send>>,
     parser: SseParser,
     pending: VecDeque<SseEvent>,
-    decoder: Utf8Decoder,
     signal: Option<AbortSignal>,
     deadline: Option<Instant>,
     finished: bool,
@@ -109,7 +112,14 @@ pub async fn post_sse(
         return Err(TransportFailure::Aborted);
     }
 
-    let deadline = timeout.map(|duration| Instant::now() + duration);
+    let (deadline, body_deadline) = match timeout {
+        Some(StreamTimeout::WholeRequest(duration)) => {
+            let end = Some(Instant::now() + duration);
+            (end, end)
+        }
+        Some(StreamTimeout::Headers(duration)) => (Some(Instant::now() + duration), None),
+        None => (None, None),
+    };
     let mut builder = client.raw().post(&url);
     for (name, value) in &headers {
         builder = builder.header(name, value);
@@ -125,7 +135,7 @@ pub async fn post_sse(
     let response_headers = collect_headers(response.headers());
 
     if !status.is_success() {
-        let body = await_with_limits(response.text(), signal.as_ref(), deadline)
+        let body = await_with_limits(response.text(), signal.as_ref(), body_deadline)
             .await?
             .unwrap_or_default();
         return Err(TransportFailure::Status {
@@ -142,9 +152,8 @@ pub async fn post_sse(
         body: Box::pin(response.bytes_stream()),
         parser: SseParser::new(),
         pending: VecDeque::new(),
-        decoder: Utf8Decoder::default(),
         signal,
-        deadline,
+        deadline: body_deadline,
         finished: false,
     })
 }
@@ -180,8 +189,7 @@ impl SseStreamResponse {
 
             match chunk {
                 Some(Ok(bytes)) => {
-                    let text = self.decoder.push(&bytes);
-                    self.pending.extend(self.parser.push(&text));
+                    self.pending.extend(self.parser.push_bytes(&bytes));
                 }
                 Some(Err(error)) => {
                     self.finished = true;
@@ -189,10 +197,6 @@ impl SseStreamResponse {
                 }
                 None => {
                     self.finished = true;
-                    let text = self.decoder.finish();
-                    if !text.is_empty() {
-                        self.pending.extend(self.parser.push(&text));
-                    }
                     if let Some(event) = self.parser.finish() {
                         self.pending.push_back(event);
                     }
@@ -239,75 +243,4 @@ pub fn collect_headers(headers: &reqwest::header::HeaderMap) -> OwnedHeaders {
                 .map(|value| (name.as_str().to_lowercase(), value.to_string()))
         })
         .collect()
-}
-
-/// Streaming UTF-8 decoder that holds back an incomplete trailing sequence
-/// instead of replacing it, so a character split across chunks survives.
-#[derive(Debug, Default)]
-struct Utf8Decoder {
-    tail: Vec<u8>,
-}
-
-impl Utf8Decoder {
-    fn push(&mut self, chunk: &[u8]) -> String {
-        self.tail.extend_from_slice(chunk);
-        let mut out = String::new();
-        loop {
-            match std::str::from_utf8(&self.tail) {
-                Ok(text) => {
-                    out.push_str(text);
-                    self.tail.clear();
-                    return out;
-                }
-                Err(error) => {
-                    let valid = error.valid_up_to();
-                    out.push_str(std::str::from_utf8(&self.tail[..valid]).expect("valid prefix"));
-                    match error.error_len() {
-                        // Truly invalid bytes: drop them and keep decoding.
-                        Some(len) => {
-                            out.push(char::REPLACEMENT_CHARACTER);
-                            self.tail.drain(..valid + len);
-                        }
-                        // Incomplete trailing sequence: wait for the next chunk.
-                        None => {
-                            self.tail.drain(..valid);
-                            return out;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fn finish(&mut self) -> String {
-        if self.tail.is_empty() {
-            return String::new();
-        }
-        let text = String::from_utf8_lossy(&self.tail).into_owned();
-        self.tail.clear();
-        text
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn decodes_characters_split_across_chunks() {
-        let bytes = "héllo 🌍".as_bytes().to_vec();
-        let mut decoder = Utf8Decoder::default();
-        let mut out = String::new();
-        for byte in bytes {
-            out.push_str(&decoder.push(&[byte]));
-        }
-        out.push_str(&decoder.finish());
-        assert_eq!(out, "héllo 🌍");
-    }
-
-    #[test]
-    fn replaces_invalid_bytes() {
-        let mut decoder = Utf8Decoder::default();
-        assert_eq!(decoder.push(&[b'a', 0xff, b'b']), "a\u{fffd}b");
-    }
 }
