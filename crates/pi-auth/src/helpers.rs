@@ -15,6 +15,7 @@ use crate::types::{ApiKeyCredential, AuthResult, ModelAuth, TextPrompt};
 pub struct EnvApiKeyAuth {
     name: String,
     env_vars: Vec<String>,
+    bearer_env: Option<String>,
 }
 
 impl EnvApiKeyAuth {
@@ -25,7 +26,15 @@ impl EnvApiKeyAuth {
         Self {
             name: name.into(),
             env_vars: env_vars.into_iter().map(Into::into).collect(),
+            bearer_env: None,
         }
+    }
+
+    /// Send this environment variable as a bearer token. Other variables and
+    /// explicit or stored keys retain the standard API-key behavior.
+    pub fn with_bearer_env(mut self, env: &str) -> Self {
+        self.bearer_env = Some(env.to_owned());
+        self
     }
 
     pub fn shared(
@@ -74,7 +83,11 @@ impl ApiKeyAuth for EnvApiKeyAuth {
             input.throw_if_aborted()?;
             if let Some(value) = value {
                 return Ok(Some(AuthResult {
-                    auth: ModelAuth::from_api_key(value),
+                    auth: if self.bearer_env.as_ref() == Some(env_var) {
+                        ModelAuth::default().with_header("Authorization", format!("Bearer {value}"))
+                    } else {
+                        ModelAuth::from_api_key(value)
+                    },
                     env: Default::default(),
                     source: Some(env_var.clone()),
                 }));

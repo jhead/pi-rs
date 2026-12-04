@@ -147,3 +147,170 @@ async fn an_abort_signal_stops_a_turn() {
     agent.prompt_text("hello", vec![]).await.unwrap();
     assert!(!agent.is_streaming());
 }
+
+#[tokio::test]
+async fn agent_resolves_current_provider_credentials_for_each_request() {
+    use pi_auth::{
+        ApiKeyCredential, Credential, CredentialStore, InMemoryCredentialStore, OAuthCredential,
+    };
+    let faux = FauxProvider::new();
+    faux.set_texts(&["stored", "updated", "bearer", "endpoint"]);
+    let store = Arc::new(InMemoryCredentialStore::new());
+    let key = ApiKeyCredential {
+        key: Some("first".into()),
+        env: [("ACCOUNT".into(), "tenant".into())].into(),
+    };
+    store.set("openai", Credential::ApiKey(key)).await.unwrap();
+    let pi = Pi::builder()
+        .with_credentials(store.clone())
+        .with_api_client(faux.client())
+        .build()
+        .unwrap();
+    let mut model = faux.model();
+    model.provider = "openai".into();
+    let agent = pi.agent().model(model.clone()).build().unwrap();
+    agent.prompt_text("one", vec![]).await.unwrap();
+    let first = faux.last_request().unwrap().options.stream.request;
+    assert_eq!(first.api_key.as_deref(), Some("first"));
+    assert_eq!(first.env.get("ACCOUNT").map(String::as_str), Some("tenant"));
+    store
+        .set(
+            "openai",
+            Credential::ApiKey(ApiKeyCredential::new("second")),
+        )
+        .await
+        .unwrap();
+    agent.prompt_text("two", vec![]).await.unwrap();
+    assert_eq!(
+        faux.last_request()
+            .unwrap()
+            .options
+            .stream
+            .request
+            .api_key
+            .as_deref(),
+        Some("second")
+    );
+    let expires = pi_core::message::now_ms() + 3_600_000;
+    store
+        .set(
+            "kimi-coding",
+            Credential::OAuth(OAuthCredential::new("kimi-access", "refresh", expires)),
+        )
+        .await
+        .unwrap();
+    model.provider = "kimi-coding".into();
+    agent.set_model(model.clone());
+    agent.prompt_text("three", vec![]).await.unwrap();
+    let bearer = faux.last_request().unwrap().options.stream.request;
+    assert_eq!(
+        bearer.headers["Authorization"].as_deref(),
+        Some("Bearer kimi-access")
+    );
+    assert!(bearer.api_key.is_none());
+    let token = "tid=123;proxy-ep=proxy.example.test";
+    store
+        .set(
+            "github-copilot",
+            Credential::OAuth(OAuthCredential::new(token, "refresh", expires)),
+        )
+        .await
+        .unwrap();
+    model.provider = "github-copilot".into();
+    agent.set_model(model);
+    agent.prompt_text("four", vec![]).await.unwrap();
+    let endpoint = faux.last_request().unwrap();
+    assert_eq!(endpoint.model.base_url, "https://api.example.test");
+    assert_eq!(
+        endpoint.options.stream.request.api_key.as_deref(),
+        Some(token)
+    );
+}
+
+#[tokio::test]
+async fn explicit_auth_hooks_override_stored_credentials() {
+    struct Key;
+    #[async_trait::async_trait]
+    impl pi_agent::types::ApiKeyProvider for Key {
+        async fn api_key(&self, _provider: &str) -> Option<String> {
+            Some("explicit".into())
+        }
+    }
+    let faux = FauxProvider::new();
+    faux.set_texts(&["ok"]);
+    let pi = Pi::builder()
+        .with_api_client(faux.client())
+        .with_credentials(Arc::new(
+            pi_auth::InMemoryCredentialStore::with_credentials([(
+                "openai".into(),
+                pi_auth::Credential::ApiKey(pi_auth::ApiKeyCredential::new("stored")),
+            )]),
+        ))
+        .build()
+        .unwrap();
+    let mut model = faux.model();
+    model.provider = "openai".into();
+    let agent = pi
+        .agent()
+        .options(pi_agent::AgentOptions {
+            get_api_key: Some(Arc::new(Key)),
+            ..Default::default()
+        })
+        .model(model)
+        .build()
+        .unwrap();
+    agent.prompt_text("hello", vec![]).await.unwrap();
+    assert_eq!(
+        faux.last_request()
+            .unwrap()
+            .options
+            .stream
+            .request
+            .api_key
+            .as_deref(),
+        Some("explicit")
+    );
+}
+
+#[tokio::test]
+async fn anthropic_environment_tokens_use_bearer_auth_and_request_headers_can_suppress_it() {
+    let faux = FauxProvider::new();
+    faux.set_texts(&["ok", "overridden"]);
+    let pi = Pi::builder()
+        .with_api_client(faux.client())
+        .with_auth_context(
+            pi_auth::MapAuthContext::new()
+                .with_var("ANTHROPIC_AUTH_TOKEN", "access")
+                .shared(),
+        )
+        .build()
+        .unwrap();
+    let mut model = faux.model();
+    model.provider = "anthropic".into();
+    let agent = pi.agent().model(model.clone()).build().unwrap();
+    agent.prompt_text("hello", vec![]).await.unwrap();
+    let request = faux.last_request().unwrap().options.stream.request;
+    assert!(request.api_key.is_none());
+    assert_eq!(
+        request.headers["Authorization"].as_deref(),
+        Some("Bearer access")
+    );
+    assert!(!format!("{request:?}").contains("Bearer access"));
+
+    let mut options = pi_core::SimpleStreamOptions::default();
+    options
+        .stream
+        .request
+        .headers
+        .insert("authorization".into(), None);
+    let stream = pi.stream_fn_for(&model).unwrap();
+    stream(model, pi_core::Context::default(), options)
+        .await
+        .unwrap()
+        .into_final_message()
+        .await
+        .unwrap();
+    let request = faux.last_request().unwrap().options.stream.request;
+    assert_eq!(request.headers.len(), 1);
+    assert_eq!(request.headers["authorization"], None);
+}

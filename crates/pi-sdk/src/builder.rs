@@ -89,7 +89,7 @@ impl Pi {
     }
 
     /// Resolve `"provider/model-id"` (or a bare, unambiguous model id) to a
-    /// [`Model`], with credentials applied where the provider needs them.
+    /// [`Model`]. Provider credentials are applied at request time.
     pub async fn resolve_model(&self, reference: &str) -> Result<Model, SdkError> {
         Ok(self.registry.resolve_model(reference)?)
     }
@@ -101,7 +101,54 @@ impl Pi {
 
     /// A [`StreamFn`] bound to `model`'s API adapter.
     pub fn stream_fn_for(&self, model: &Model) -> Result<StreamFn, SdkError> {
-        Ok(self.registry.stream_fn_for_model(model)?)
+        self.registry.client_for_model(model)?;
+        let pi = self.clone();
+        Ok(Arc::new(move |mut model, context, mut options| {
+            let pi = pi.clone();
+            Box::pin(async move {
+                let client = pi
+                    .registry
+                    .client_for_model(&model)
+                    .map_err(|error| AiError::invalid_request(error.to_string()))?;
+                let request = &mut options.stream.request;
+                let overrides = pi_auth::AuthResolutionOverrides {
+                    api_key: request.api_key.clone(),
+                    env: request.env.clone(),
+                    signal: request.signal.clone(),
+                    ..Default::default()
+                };
+                if let Some(resolved) = pi
+                    .resolve_request_auth(&model.provider, &overrides)
+                    .await
+                    .map_err(|error| match error {
+                    pi_auth::AuthError::Cancelled => AiError::Aborted,
+                    other => AiError::auth(other.message()),
+                })? {
+                    if let Some(url) = resolved.auth.base_url {
+                        model.base_url = url;
+                    }
+                    request.api_key = request.api_key.take().or(resolved.auth.api_key);
+                    let mut env = resolved.env;
+                    env.append(&mut request.env);
+                    request.env = env;
+                    // Model overrides supersede auth headers. Explicit request
+                    // overrides (including suppression by null) have final say.
+                    for (name, value) in resolved.auth.headers {
+                        let present = request
+                            .headers
+                            .keys()
+                            .any(|key| key.eq_ignore_ascii_case(&name))
+                            || model.headers.as_ref().is_some_and(|headers| {
+                                headers.keys().any(|key| key.eq_ignore_ascii_case(&name))
+                            });
+                        if !present {
+                            request.headers.insert(name, value);
+                        }
+                    }
+                }
+                client.stream_simple(&model, &context, &options).await
+            })
+        }))
     }
 
     /// Resolve credentials for a provider: stored credential first, then the
@@ -119,24 +166,43 @@ impl Pi {
         &self,
         provider_id: &str,
     ) -> Result<Option<pi_auth::AuthResult>, SdkError> {
+        Ok(self
+            .resolve_request_auth(provider_id, &Default::default())
+            .await?)
+    }
+
+    async fn resolve_request_auth(
+        &self,
+        provider_id: &str,
+        overrides: &pi_auth::AuthResolutionOverrides,
+    ) -> Result<Option<pi_auth::AuthResult>, pi_auth::AuthError> {
         let provider = self.auth_provider(provider_id);
-        Ok(pi_auth::resolve_provider_auth(
+        pi_auth::resolve_provider_auth(
             &provider,
             self.credentials.clone(),
             self.auth_context.clone(),
-            &pi_auth::AuthResolutionOverrides::default(),
+            overrides,
         )
-        .await?)
+        .await
     }
 
     /// The auth description for a provider: its env-var chain plus the built-in
     /// OAuth flow when one is registered for that id.
     pub fn auth_provider(&self, provider_id: &str) -> pi_auth::AuthProvider {
-        let env_vars = pi_auth::api_key_env_vars(provider_id).unwrap_or_default();
-        let mut auth = pi_auth::ProviderAuth::api_key(Arc::new(pi_auth::EnvApiKeyAuth::new(
-            format!("{provider_id} API key"),
-            env_vars,
-        )));
+        let env_vars = pi_auth::api_key_env_vars(provider_id)
+            .map(|keys| keys.into_iter().map(str::to_owned).collect::<Vec<_>>())
+            .unwrap_or_else(|| {
+                self.registry
+                    .provider(provider_id)
+                    .and_then(|provider| provider.auth.api_key)
+                    .map(|auth| auth.env_vars)
+                    .unwrap_or_default()
+            });
+        let mut key_auth = pi_auth::EnvApiKeyAuth::new(format!("{provider_id} API key"), env_vars);
+        if provider_id == "anthropic" {
+            key_auth = key_auth.with_bearer_env(pi_auth::ANTHROPIC_AUTH_TOKEN_ENV);
+        }
+        let mut auth = pi_auth::ProviderAuth::api_key(Arc::new(key_auth));
         let mut flows = pi_auth::OAuthFlows::default();
         if provider_id == "github-copilot" {
             flows = flows.with_copilot_models(
@@ -332,13 +398,17 @@ impl AgentBuilder {
             .clone()
             .ok_or_else(|| SdkError::Config("agent requires a model".into()))?;
 
-        let stream_fn = match self.stream_fn.take() {
+        let stream_fn = match self
+            .stream_fn
+            .take()
+            .or_else(|| self.options.stream_fn.take())
+        {
             Some(f) => f,
             None => self.pi.stream_fn_for(&model)?,
         };
 
         self.options.stream_fn = Some(stream_fn);
-        self.options.session_id = self.session_id;
+        self.options.session_id = self.session_id.or(self.options.session_id);
         self.options.initial_state = Some(InitialAgentState {
             system_prompt: self.system_prompt,
             model: Some(model),
