@@ -69,8 +69,7 @@ Automatically creates parent directories."
                 .await?;
             check_tool_abort(&abort)?;
             Ok(ToolResult::text(format!(
-                "Successfully wrote {} bytes to {}",
-                input.content.len(),
+                "Successfully wrote to {}",
                 input.path
             )))
         })
@@ -103,7 +102,7 @@ mod tests {
 
         assert_eq!(
             result.text_output(),
-            "Successfully wrote 5 bytes to nested/dir/file.txt"
+            "Successfully wrote to nested/dir/file.txt"
         );
         assert_eq!(env.read_text("nested/dir/file.txt").await, "hello");
     }
