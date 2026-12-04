@@ -357,6 +357,57 @@ fn sanitize_for_openapi(schema: &Value) -> Value {
     Value::Object(result)
 }
 
+// Gemini ignores numeric and string const constraints. Descend through schema
+// keywords only: defaults, examples, enum values and extensions are literal data.
+fn rewrite_const_as_enum(schema: &mut Value) {
+    if let Some(items) = schema.as_array_mut() {
+        for item in items {
+            rewrite_const_as_enum(item);
+        }
+        return;
+    }
+    let Some(object) = schema.as_object_mut() else {
+        return;
+    };
+    for (key, value) in object.iter_mut() {
+        match key.as_str() {
+            "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas"
+            | "dependencies" => {
+                if let Some(properties) = value.as_object_mut() {
+                    for schema in properties.values_mut() {
+                        rewrite_const_as_enum(schema);
+                    }
+                }
+            }
+            "additionalProperties"
+            | "unevaluatedProperties"
+            | "propertyNames"
+            | "items"
+            | "prefixItems"
+            | "additionalItems"
+            | "unevaluatedItems"
+            | "contains"
+            | "allOf"
+            | "anyOf"
+            | "oneOf"
+            | "not"
+            | "if"
+            | "then"
+            | "else"
+            | "contentSchema" => rewrite_const_as_enum(value),
+            _ => (),
+        }
+    }
+    if !object.contains_key("enum")
+        && object
+            .get("const")
+            .is_some_and(|v| v.is_string() || v.is_number())
+    {
+        let value = object.remove("const").expect("matched const");
+        object.insert("enum".into(), Value::Array(vec![value]));
+    }
+}
+
 /// Port of `convertTools`.
 ///
 /// Defaults to `parametersJsonSchema`, which accepts full JSON Schema. Setting
@@ -373,7 +424,7 @@ pub fn convert_tools(
     let mut declarations = Vec::with_capacity(tools.len());
     for tool in tools {
         let strict = resolve_json_schema_strict_sampling(tool, supports_strict_mode)?;
-        let parameters = json_schema_tool_parameters(tool, strict);
+        let mut parameters = json_schema_tool_parameters(tool, strict);
         let mut declaration = Map::new();
         declaration.insert("name".into(), Value::String(tool.name.clone()));
         declaration.insert(
@@ -383,6 +434,7 @@ pub fn convert_tools(
         if use_parameters {
             declaration.insert("parameters".into(), sanitize_for_openapi(&parameters));
         } else {
+            rewrite_const_as_enum(&mut parameters);
             declaration.insert("parametersJsonSchema".into(), parameters);
         }
         declarations.push(Value::Object(declaration));
@@ -869,6 +921,26 @@ mod tests {
             result[0]["functionDeclarations"][0]["parametersJsonSchema"],
             raw
         );
+    }
+
+    #[test]
+    fn rewrites_schema_constraints_without_modifying_literal_data() {
+        let schema = serde_json::json!({
+            "properties": {
+                "const": {"const": "fixed"},
+                "x": {"oneOf": [{"const": 2}], "default": {"const": "example"}},
+                "y": {"const": true}, "z": {"const": "a", "enum": ["b"]}
+            },
+            "examples": [{"const": 1}]
+        });
+        let converted = convert_tools(&[tool(schema.clone())], false, false)
+            .unwrap()
+            .unwrap();
+        let actual = &converted[0]["functionDeclarations"][0]["parametersJsonSchema"];
+        let mut expected = schema;
+        expected["properties"]["const"] = serde_json::json!({"enum":["fixed"]});
+        expected["properties"]["x"]["oneOf"][0] = serde_json::json!({"enum":[2]});
+        assert_eq!(actual, &expected);
     }
 
     #[test]
