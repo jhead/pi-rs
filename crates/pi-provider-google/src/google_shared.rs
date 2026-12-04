@@ -4,9 +4,12 @@
 
 use serde_json::{Map, Value};
 
+use crate::options::GoogleThinking;
+use crate::wire::GoogleThinkingLevel;
 use pi_core::content::{AssistantContent, InputContent};
 use pi_core::message::{Message, StopReason};
-use pi_core::model::{Model, ModelThinkingLevel};
+use pi_core::model::{Model, ModelThinkingLevel, ThinkingBudgets};
+use pi_core::options::SimpleStreamOptions;
 use pi_core::tool::{Context, Tool};
 use pi_core::AiError;
 
@@ -485,6 +488,91 @@ pub fn map_stop_reason(reason: &str) -> StopReason {
     }
 }
 
+pub(crate) fn uses_thinking_level(model: &Model) -> bool {
+    is_gemini3_pro_model(&model.id)
+        || is_gemini3_flash_model(&model.id)
+        || gemini_major_version(&model.id).is_some_and(|major| major >= 4)
+        || is_gemma4_model(&model.id)
+}
+
+pub(crate) fn mapped_thinking_level(
+    model: &Model,
+    level: ModelThinkingLevel,
+) -> Result<GoogleThinkingLevel, AiError> {
+    let value = model
+        .thinking_level_map
+        .as_ref()
+        .and_then(|m| m.get(&level))
+        .and_then(Option::as_deref)
+        .unwrap_or(level.as_str());
+    match value.to_ascii_lowercase().as_str() {
+        "minimal" => Ok(GoogleThinkingLevel::Minimal),
+        "low" => Ok(GoogleThinkingLevel::Low),
+        "medium" => Ok(GoogleThinkingLevel::Medium),
+        "high" => Ok(GoogleThinkingLevel::High),
+        "xhigh" => Ok(GoogleThinkingLevel::Xhigh),
+        _ => Err(AiError::invalid_request(format!(
+            "Unsupported Google thinking level mapping for {}/{}: {} -> {value}",
+            model.provider,
+            model.id,
+            level.as_str()
+        ))),
+    }
+}
+
+pub(crate) fn resolve_thinking(
+    model: &Model,
+    options: &SimpleStreamOptions,
+) -> Result<GoogleThinking, AiError> {
+    let Some(level) = options.reasoning else {
+        return Ok(GoogleThinking::disabled());
+    };
+    let clamped = model.clamp_thinking_level(level.into());
+    if clamped == ModelThinkingLevel::Off {
+        return Ok(GoogleThinking::disabled());
+    }
+    let resolved = mapped_thinking_level(model, clamped)?;
+    if uses_thinking_level(model) {
+        return Ok(GoogleThinking::with_level(resolved));
+    }
+    Ok(GoogleThinking::with_budget(google_budget(
+        &model.id,
+        resolved,
+        options.thinking_budgets.as_ref(),
+    )))
+}
+
+fn google_budget(
+    model_id: &str,
+    effort: GoogleThinkingLevel,
+    custom: Option<&ThinkingBudgets>,
+) -> i64 {
+    if let Some(budget) = custom.and_then(|budgets| match effort {
+        GoogleThinkingLevel::Minimal => budgets.minimal,
+        GoogleThinkingLevel::Low => budgets.low,
+        GoogleThinkingLevel::Medium => budgets.medium,
+        _ => budgets.high,
+    }) {
+        return budget as i64;
+    }
+    let table: [i64; 4] = if model_id.contains("2.5-pro") {
+        [128, 2048, 8192, 32768]
+    } else if model_id.contains("2.5-flash-lite") {
+        [512, 2048, 8192, 24576]
+    } else if model_id.contains("2.5-flash") {
+        [128, 2048, 8192, 24576]
+    } else {
+        // Dynamic budget.
+        return -1;
+    };
+    match effort {
+        GoogleThinkingLevel::Minimal => table[0],
+        GoogleThinkingLevel::Low => table[1],
+        GoogleThinkingLevel::Medium => table[2],
+        _ => table[3],
+    }
+}
+
 /// Port of `calculateCost` from `models.ts`. Lives in `pi-provider-common`;
 /// re-exported so `stream.rs` and the crate root keep their spelling.
 pub use pi_provider_common::cost::calculate_cost;
@@ -584,6 +672,26 @@ mod tests {
         assert!(requires_tool_call_id("host/Google-Gemini-live-4"));
         assert!(!requires_tool_call_id("host/gemini-2.5-flash"));
         assert_eq!(map_stop_reason("CONTINUATION"), StopReason::Length);
+    }
+
+    #[test]
+    fn honors_google_level_aliases_for_prefixed_gemini4_models() {
+        let mut model = Model::new(
+            "proxy-gemini-4-neon",
+            pi_core::Api::GoogleVertex,
+            "google-vertex",
+            "",
+        );
+        model.reasoning = true;
+        model.thinking_level_map = Some([(ModelThinkingLevel::Max, Some("XHIGH".into()))].into());
+        let options = SimpleStreamOptions {
+            reasoning: Some(pi_core::ThinkingLevel::Max),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_thinking(&model, &options).unwrap(),
+            GoogleThinking::with_level(GoogleThinkingLevel::Xhigh)
+        );
     }
 
     #[test]

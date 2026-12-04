@@ -119,6 +119,8 @@ pub enum GoogleThinkingLevel {
     Medium,
     #[serde(rename = "HIGH")]
     High,
+    #[serde(rename = "XHIGH")]
+    Xhigh,
 }
 
 impl GoogleThinkingLevel {
@@ -129,6 +131,7 @@ impl GoogleThinkingLevel {
             GoogleThinkingLevel::Low => "LOW",
             GoogleThinkingLevel::Medium => "MEDIUM",
             GoogleThinkingLevel::High => "HIGH",
+            GoogleThinkingLevel::Xhigh => "XHIGH",
         }
     }
 }

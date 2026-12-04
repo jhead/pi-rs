@@ -16,18 +16,17 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use pi_core::model::{Model, ModelThinkingLevel, ThinkingBudgets};
+use pi_core::model::Model;
 use pi_core::options::{ProviderEnv, SimpleStreamOptions, StreamOptions};
 use pi_core::tool::Context;
 use pi_core::{AiError, ApiClient, AssistantMessageEventStream};
 use pi_http::client::HttpClient;
 
-use crate::google_shared::{is_gemini3_flash_model, is_gemini3_pro_model, ClampedThinkingLevel};
-use crate::options::{GoogleOptions, GoogleStreamOptionsExt, GoogleThinking};
+use crate::google_shared::resolve_thinking;
+use crate::options::{GoogleOptions, GoogleStreamOptionsExt};
 use crate::params::build_request_body;
 use crate::stream::{start_stream, GoogleHttpRequest};
 use crate::token_source::{default_token_source, GoogleTokenRequest, GoogleTokenSourceRef};
-use crate::wire::GoogleThinkingLevel;
 use pi_provider_common::simple_options::build_base_options;
 
 pub const API: &str = "google-vertex";
@@ -114,7 +113,7 @@ impl GoogleVertexClient {
         };
         let url = format!("{url}/{}:streamGenerateContent?alt=sse", model.id);
 
-        let body = build_request_body(model, context, options, &google, false)?;
+        let body = build_request_body(model, context, options, &google)?;
         Ok(GoogleHttpRequest {
             url,
             headers: pi_http::merge_headers(headers, &options.request.headers),
@@ -291,7 +290,7 @@ impl ApiClient for GoogleVertexClient {
         options: &SimpleStreamOptions,
     ) -> Result<AssistantMessageEventStream, AiError> {
         let stream_options = build_base_options(model, context, options, None);
-        let thinking = resolve_thinking(model, options);
+        let thinking = resolve_thinking(model, options)?;
         self.stream(
             model,
             context,
@@ -301,67 +300,11 @@ impl ApiClient for GoogleVertexClient {
     }
 }
 
-/// Port of the Vertex `streamSimple` thinking branch. Unlike the Gemini copy it
-/// has no Gemma 4 special case.
-fn resolve_thinking(model: &Model, options: &SimpleStreamOptions) -> GoogleThinking {
-    let Some(reasoning) = options.reasoning else {
-        return GoogleThinking::disabled();
-    };
-    let clamped = model.clamp_thinking_level(ModelThinkingLevel::from(reasoning));
-    let effort = ClampedThinkingLevel::from_model_level(clamped);
-
-    if is_gemini3_pro_model(&model.id) || is_gemini3_flash_model(&model.id) {
-        return GoogleThinking::with_level(gemini3_thinking_level(effort, &model.id));
-    }
-    GoogleThinking::with_budget(google_budget(
-        &model.id,
-        effort,
-        options.thinking_budgets.as_ref(),
-    ))
-}
-
-fn gemini3_thinking_level(effort: ClampedThinkingLevel, model_id: &str) -> GoogleThinkingLevel {
-    if is_gemini3_pro_model(model_id) {
-        return match effort {
-            ClampedThinkingLevel::Minimal | ClampedThinkingLevel::Low => GoogleThinkingLevel::Low,
-            ClampedThinkingLevel::Medium | ClampedThinkingLevel::High => GoogleThinkingLevel::High,
-        };
-    }
-    match effort {
-        ClampedThinkingLevel::Minimal => GoogleThinkingLevel::Minimal,
-        ClampedThinkingLevel::Low => GoogleThinkingLevel::Low,
-        ClampedThinkingLevel::Medium => GoogleThinkingLevel::Medium,
-        ClampedThinkingLevel::High => GoogleThinkingLevel::High,
-    }
-}
-
-/// Port of the Vertex `getGoogleBudget` — no Flash-Lite table upstream.
-fn google_budget(
-    model_id: &str,
-    effort: ClampedThinkingLevel,
-    custom: Option<&ThinkingBudgets>,
-) -> i64 {
-    if let Some(budget) = custom.and_then(|budgets| effort.budget_from(budgets)) {
-        return budget as i64;
-    }
-    let table: [i64; 4] = if model_id.contains("2.5-pro") {
-        [128, 2048, 8192, 32768]
-    } else if model_id.contains("2.5-flash") {
-        [128, 2048, 8192, 24576]
-    } else {
-        return -1;
-    };
-    match effort {
-        ClampedThinkingLevel::Minimal => table[0],
-        ClampedThinkingLevel::Low => table[1],
-        ClampedThinkingLevel::Medium => table[2],
-        ClampedThinkingLevel::High => table[3],
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::options::GoogleThinking;
+    use crate::wire::GoogleThinkingLevel;
     use pi_core::model::{Api, ThinkingLevel};
 
     fn model(id: &str) -> Model {
@@ -472,20 +415,20 @@ mod tests {
     }
 
     #[test]
-    fn vertex_thinking_has_no_gemma_branch() {
+    fn vertex_uses_the_shared_gemma_and_flash_lite_settings() {
         let options = SimpleStreamOptions {
             reasoning: Some(ThinkingLevel::Low),
             ..Default::default()
         };
         assert_eq!(
-            resolve_thinking(&model("gemma-4-27b"), &options),
-            GoogleThinking::with_budget(-1)
-        );
-        assert_eq!(
-            resolve_thinking(&model("gemini-3-pro-preview"), &options),
+            resolve_thinking(&model("gemma-4-27b"), &options).unwrap(),
             GoogleThinking::with_level(GoogleThinkingLevel::Low)
         );
-        // No Flash-Lite table: 2.5-flash-lite falls into the 2.5-flash budgets.
+        assert_eq!(
+            resolve_thinking(&model("gemini-3-pro-preview"), &options).unwrap(),
+            GoogleThinking::with_level(GoogleThinkingLevel::Low)
+        );
+
         assert_eq!(
             resolve_thinking(
                 &model("gemini-2.5-flash-lite"),
@@ -493,8 +436,9 @@ mod tests {
                     reasoning: Some(ThinkingLevel::Minimal),
                     ..Default::default()
                 }
-            ),
-            GoogleThinking::with_budget(128)
+            )
+            .unwrap(),
+            GoogleThinking::with_budget(512)
         );
     }
 }

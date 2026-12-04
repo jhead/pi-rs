@@ -1,6 +1,4 @@
-//! `buildParams` from both adapters. The two upstream copies are identical, so
-//! the only parameter here is `gemma4_aware`, which the Gemini adapter sets and
-//! the Vertex one does not (upstream's Vertex copy has no Gemma branch).
+//! Request body shared by the Gemini and Vertex adapters.
 
 use pi_core::model::Model;
 use pi_core::options::StreamOptions;
@@ -8,36 +6,27 @@ use pi_core::tool::Context;
 use pi_core::AiError;
 
 use crate::google_shared::{
-    convert_messages, convert_tools, is_gemini3_flash_model, is_gemini3_pro_model, is_gemma4_model,
-    resolve_google_function_calling_mode, supports_google_strict_tool_sampling,
+    convert_messages, convert_tools, mapped_thinking_level, resolve_google_function_calling_mode,
+    supports_google_strict_tool_sampling, uses_thinking_level,
 };
 use crate::options::GoogleOptions;
 use crate::wire::{
-    Content, FunctionCallingConfig, GenerateContentRequest, GenerationConfig, GoogleThinkingLevel,
-    Part, ThinkingConfig, ToolConfig,
+    Content, FunctionCallingConfig, GenerateContentRequest, GenerationConfig, Part, ThinkingConfig,
+    ToolConfig,
 };
 
-/// Gemini 3 Pro cannot disable thinking and Gemini 3 Flash/Flash-Lite cannot
-/// either, so "off" becomes the lowest supported `thinkingLevel` *without*
-/// `includeThoughts` — hidden thinking stays invisible to pi. Gemini 2.x still
-/// takes `thinkingBudget: 0`.
-fn disabled_thinking_config(model_id: &str, gemma4_aware: bool) -> ThinkingConfig {
-    if is_gemini3_pro_model(model_id) {
-        return ThinkingConfig {
-            thinking_level: Some(GoogleThinkingLevel::Low),
+fn disabled_thinking_config(model: &Model) -> Result<ThinkingConfig, AiError> {
+    let fallback = model.clamp_thinking_level(pi_core::model::ModelThinkingLevel::Off);
+    if uses_thinking_level(model) && fallback != pi_core::model::ModelThinkingLevel::Off {
+        return Ok(ThinkingConfig {
+            thinking_level: Some(mapped_thinking_level(model, fallback)?),
             ..Default::default()
-        };
+        });
     }
-    if is_gemini3_flash_model(model_id) || (gemma4_aware && is_gemma4_model(model_id)) {
-        return ThinkingConfig {
-            thinking_level: Some(GoogleThinkingLevel::Minimal),
-            ..Default::default()
-        };
-    }
-    ThinkingConfig {
+    Ok(ThinkingConfig {
         thinking_budget: Some(0),
         ..Default::default()
-    }
+    })
 }
 
 pub(crate) fn build_request_body(
@@ -45,7 +34,6 @@ pub(crate) fn build_request_body(
     context: &Context,
     options: &StreamOptions,
     google: &GoogleOptions,
-    gemma4_aware: bool,
 ) -> Result<GenerateContentRequest, AiError> {
     if options.request.is_aborted() {
         return Err(AiError::Aborted);
@@ -98,7 +86,7 @@ pub(crate) fn build_request_body(
         }
         generation_config.thinking_config = Some(config);
     } else if model.reasoning && google.thinking.is_some() {
-        generation_config.thinking_config = Some(disabled_thinking_config(&model.id, gemma4_aware));
+        generation_config.thinking_config = Some(disabled_thinking_config(model)?);
     }
 
     Ok(GenerateContentRequest {
@@ -123,7 +111,7 @@ pub(crate) fn build_request_body(
 mod tests {
     use super::*;
     use crate::options::{GoogleThinking, GoogleToolChoice};
-    use crate::wire::FunctionCallingConfigMode;
+    use crate::wire::{FunctionCallingConfigMode, GoogleThinkingLevel};
     use pi_core::message::{Message, UserMessage};
     use pi_core::model::Api;
     use pi_core::tool::Tool;
@@ -131,6 +119,14 @@ mod tests {
     fn model(id: &str) -> Model {
         let mut m = Model::new(id, Api::GoogleGenerativeAi, "google", "https://example.com");
         m.reasoning = true;
+        if id.starts_with("gemini-3") {
+            let mut levels = pi_core::model::ThinkingLevelMap::new();
+            levels.insert(pi_core::model::ModelThinkingLevel::Off, None);
+            if id.contains("-pro") {
+                levels.insert(pi_core::model::ModelThinkingLevel::Minimal, None);
+            }
+            m.thinking_level_map = Some(levels);
+        }
         m
     }
 
@@ -145,14 +141,8 @@ mod tests {
     #[test]
     fn minimal_body_matches_the_sdk_shape() {
         let google = GoogleOptions::default();
-        let body = build_request_body(
-            &model("gemini-2.5-flash"),
-            &context(),
-            &options(),
-            &google,
-            true,
-        )
-        .unwrap();
+        let body = build_request_body(&model("gemini-2.5-flash"), &context(), &options(), &google)
+            .unwrap();
         assert_eq!(
             serde_json::to_value(&body).unwrap(),
             serde_json::json!({
@@ -166,14 +156,8 @@ mod tests {
     fn system_prompt_becomes_a_user_role_content() {
         let google = GoogleOptions::default();
         let context = context().with_system_prompt("be brief");
-        let body = build_request_body(
-            &model("gemini-2.5-flash"),
-            &context,
-            &options(),
-            &google,
-            true,
-        )
-        .unwrap();
+        let body =
+            build_request_body(&model("gemini-2.5-flash"), &context, &options(), &google).unwrap();
         assert_eq!(
             serde_json::to_value(&body).unwrap()["systemInstruction"],
             serde_json::json!({"role": "user", "parts": [{"text": "be brief"}]})
@@ -186,14 +170,8 @@ mod tests {
             thinking: Some(GoogleThinking::disabled()),
             ..Default::default()
         };
-        let body = build_request_body(
-            &model("gemini-2.5-flash"),
-            &context(),
-            &options(),
-            &google,
-            true,
-        )
-        .unwrap();
+        let body = build_request_body(&model("gemini-2.5-flash"), &context(), &options(), &google)
+            .unwrap();
         assert_eq!(
             body.generation_config.thinking_config,
             Some(ThinkingConfig {
@@ -214,7 +192,6 @@ mod tests {
             &context(),
             &options(),
             &google,
-            true,
         )
         .unwrap();
         assert_eq!(
@@ -229,7 +206,6 @@ mod tests {
             &context(),
             &options(),
             &google,
-            true,
         )
         .unwrap();
         let flash_config = flash.generation_config.thinking_config.unwrap();
@@ -242,41 +218,6 @@ mod tests {
     }
 
     #[test]
-    fn gemma4_only_gets_the_minimal_fallback_on_the_gemini_adapter() {
-        let google = GoogleOptions {
-            thinking: Some(GoogleThinking::disabled()),
-            ..Default::default()
-        };
-        let aware =
-            build_request_body(&model("gemma-4-27b"), &context(), &options(), &google, true)
-                .unwrap();
-        assert_eq!(
-            aware
-                .generation_config
-                .thinking_config
-                .unwrap()
-                .thinking_level,
-            Some(GoogleThinkingLevel::Minimal)
-        );
-        let vertex = build_request_body(
-            &model("gemma-4-27b"),
-            &context(),
-            &options(),
-            &google,
-            false,
-        )
-        .unwrap();
-        assert_eq!(
-            vertex
-                .generation_config
-                .thinking_config
-                .unwrap()
-                .thinking_budget,
-            Some(0)
-        );
-    }
-
-    #[test]
     fn thinking_ignored_for_non_reasoning_models() {
         let mut m = model("gemini-2.5-flash");
         m.reasoning = false;
@@ -284,7 +225,7 @@ mod tests {
             thinking: Some(GoogleThinking::with_budget(2048)),
             ..Default::default()
         };
-        let body = build_request_body(&m, &context(), &options(), &google, true).unwrap();
+        let body = build_request_body(&m, &context(), &options(), &google).unwrap();
         assert!(body.generation_config.thinking_config.is_none());
     }
 
@@ -295,14 +236,8 @@ mod tests {
             ..Default::default()
         };
         let context = context().with_tools(vec![Tool::no_params("bash", "run a command")]);
-        let body = build_request_body(
-            &model("gemini-2.5-flash"),
-            &context,
-            &options(),
-            &google,
-            true,
-        )
-        .unwrap();
+        let body =
+            build_request_body(&model("gemini-2.5-flash"), &context, &options(), &google).unwrap();
         let json = serde_json::to_value(&body).unwrap();
         assert_eq!(json["tools"][0]["functionDeclarations"][0]["name"], "bash");
         assert_eq!(json["toolConfig"]["functionCallingConfig"]["mode"], "ANY");
@@ -320,7 +255,6 @@ mod tests {
             &context,
             &options(),
             &GoogleOptions::default(),
-            true,
         )
         .unwrap();
         assert!(body.tool_config.is_none());
@@ -345,14 +279,7 @@ mod tests {
         );
         let context = context().with_tools(vec![Tool::no_params("bash", "run a command")]);
         let json = serde_json::to_value(
-            build_request_body(
-                &model("gemini-2.5-flash"),
-                &context,
-                &options(),
-                &google,
-                true,
-            )
-            .unwrap(),
+            build_request_body(&model("gemini-2.5-flash"), &context, &options(), &google).unwrap(),
         )
         .unwrap();
         assert_eq!(json["safetySettings"][0]["threshold"], "BLOCK_NONE");

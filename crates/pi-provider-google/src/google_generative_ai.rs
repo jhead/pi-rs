@@ -11,19 +11,16 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use pi_core::api::ApiClient;
-use pi_core::model::{Model, ModelThinkingLevel, ThinkingBudgets};
+use pi_core::model::Model;
 use pi_core::options::{SimpleStreamOptions, StreamOptions};
 use pi_core::tool::Context;
 use pi_core::{AiError, AssistantMessageEventStream};
 use pi_http::client::HttpClient;
 
-use crate::google_shared::{
-    is_gemini3_flash_model, is_gemini3_pro_model, is_gemma4_model, ClampedThinkingLevel,
-};
-use crate::options::{GoogleOptions, GoogleStreamOptionsExt, GoogleThinking};
+use crate::google_shared::resolve_thinking;
+use crate::options::{GoogleOptions, GoogleStreamOptionsExt};
 use crate::params::build_request_body;
 use crate::stream::{start_stream, GoogleHttpRequest};
-use crate::wire::GoogleThinkingLevel;
 use pi_provider_common::simple_options::build_base_options;
 
 pub const API: &str = "google-generative-ai";
@@ -88,7 +85,7 @@ impl GoogleGenerativeAiClient {
             )));
         }
         let google = GoogleOptions::from_stream_options(options);
-        let body = build_request_body(model, context, options, &google, true)?;
+        let body = build_request_body(model, context, options, &google)?;
         Ok(GoogleHttpRequest {
             url: Self::request_url(model),
             headers: Self::headers(model, options),
@@ -132,7 +129,7 @@ impl ApiClient for GoogleGenerativeAiClient {
         options: &SimpleStreamOptions,
     ) -> Result<AssistantMessageEventStream, AiError> {
         let stream_options = build_base_options(model, context, options, None);
-        let thinking = resolve_thinking(model, options);
+        let thinking = resolve_thinking(model, options)?;
         self.stream(
             model,
             context,
@@ -142,83 +139,13 @@ impl ApiClient for GoogleGenerativeAiClient {
     }
 }
 
-/// Port of `streamSimple`'s thinking branch.
-fn resolve_thinking(model: &Model, options: &SimpleStreamOptions) -> GoogleThinking {
-    let Some(reasoning) = options.reasoning else {
-        return GoogleThinking::disabled();
-    };
-    let clamped = model.clamp_thinking_level(ModelThinkingLevel::from(reasoning));
-    let effort = ClampedThinkingLevel::from_model_level(clamped);
-
-    if is_gemini3_pro_model(&model.id)
-        || is_gemini3_flash_model(&model.id)
-        || is_gemma4_model(&model.id)
-    {
-        return GoogleThinking::with_level(thinking_level_for(effort, &model.id));
-    }
-    GoogleThinking::with_budget(google_budget(
-        &model.id,
-        effort,
-        options.thinking_budgets.as_ref(),
-    ))
-}
-
-/// Port of `getThinkingLevel` (the Gemini copy, which knows about Gemma 4).
-fn thinking_level_for(effort: ClampedThinkingLevel, model_id: &str) -> GoogleThinkingLevel {
-    if is_gemini3_pro_model(model_id) {
-        return match effort {
-            ClampedThinkingLevel::Minimal | ClampedThinkingLevel::Low => GoogleThinkingLevel::Low,
-            ClampedThinkingLevel::Medium | ClampedThinkingLevel::High => GoogleThinkingLevel::High,
-        };
-    }
-    if is_gemma4_model(model_id) {
-        return match effort {
-            ClampedThinkingLevel::Minimal | ClampedThinkingLevel::Low => {
-                GoogleThinkingLevel::Minimal
-            }
-            ClampedThinkingLevel::Medium | ClampedThinkingLevel::High => GoogleThinkingLevel::High,
-        };
-    }
-    match effort {
-        ClampedThinkingLevel::Minimal => GoogleThinkingLevel::Minimal,
-        ClampedThinkingLevel::Low => GoogleThinkingLevel::Low,
-        ClampedThinkingLevel::Medium => GoogleThinkingLevel::Medium,
-        ClampedThinkingLevel::High => GoogleThinkingLevel::High,
-    }
-}
-
-/// Port of `getGoogleBudget` (the Gemini copy, which has a Flash-Lite table).
-fn google_budget(
-    model_id: &str,
-    effort: ClampedThinkingLevel,
-    custom: Option<&ThinkingBudgets>,
-) -> i64 {
-    if let Some(budget) = custom.and_then(|budgets| effort.budget_from(budgets)) {
-        return budget as i64;
-    }
-    let table: [i64; 4] = if model_id.contains("2.5-pro") {
-        [128, 2048, 8192, 32768]
-    } else if model_id.contains("2.5-flash-lite") {
-        [512, 2048, 8192, 24576]
-    } else if model_id.contains("2.5-flash") {
-        [128, 2048, 8192, 24576]
-    } else {
-        // Dynamic budget.
-        return -1;
-    };
-    match effort {
-        ClampedThinkingLevel::Minimal => table[0],
-        ClampedThinkingLevel::Low => table[1],
-        ClampedThinkingLevel::Medium => table[2],
-        ClampedThinkingLevel::High => table[3],
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::options::GoogleThinking;
+    use crate::wire::GoogleThinkingLevel;
     use pi_core::message::{Message, UserMessage};
-    use pi_core::model::{Api, ThinkingLevel};
+    use pi_core::model::{Api, ThinkingBudgets, ThinkingLevel};
 
     fn model(id: &str) -> Model {
         let mut m = Model::new(
@@ -280,33 +207,35 @@ mod tests {
 
     #[test]
     fn no_reasoning_disables_thinking() {
-        let thinking = resolve_thinking(&model("gemini-2.5-flash"), &simple(None));
+        let thinking = resolve_thinking(&model("gemini-2.5-flash"), &simple(None)).unwrap();
         assert_eq!(thinking, GoogleThinking::disabled());
     }
 
     #[test]
     fn gemini_25_uses_token_budgets() {
         assert_eq!(
-            resolve_thinking(&model("gemini-2.5-pro"), &simple(Some(ThinkingLevel::High))),
+            resolve_thinking(&model("gemini-2.5-pro"), &simple(Some(ThinkingLevel::High))).unwrap(),
             GoogleThinking::with_budget(32768)
         );
         assert_eq!(
             resolve_thinking(
                 &model("gemini-2.5-flash-lite"),
                 &simple(Some(ThinkingLevel::Minimal))
-            ),
+            )
+            .unwrap(),
             GoogleThinking::with_budget(512)
         );
         assert_eq!(
             resolve_thinking(
                 &model("gemini-2.5-flash"),
                 &simple(Some(ThinkingLevel::Minimal))
-            ),
+            )
+            .unwrap(),
             GoogleThinking::with_budget(128)
         );
         // xhigh/max clamp to high.
         assert_eq!(
-            resolve_thinking(&model("gemini-2.5-pro"), &simple(Some(ThinkingLevel::Max))),
+            resolve_thinking(&model("gemini-2.5-pro"), &simple(Some(ThinkingLevel::Max))).unwrap(),
             GoogleThinking::with_budget(32768)
         );
     }
@@ -314,7 +243,7 @@ mod tests {
     #[test]
     fn unknown_models_get_a_dynamic_budget() {
         assert_eq!(
-            resolve_thinking(&model("gemini-1.5-pro"), &simple(Some(ThinkingLevel::Low))),
+            resolve_thinking(&model("gemini-1.5-pro"), &simple(Some(ThinkingLevel::Low))).unwrap(),
             GoogleThinking::with_budget(-1)
         );
     }
@@ -330,7 +259,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            resolve_thinking(&model("gemini-2.5-pro"), &options),
+            resolve_thinking(&model("gemini-2.5-pro"), &options).unwrap(),
             GoogleThinking::with_budget(999)
         );
     }
@@ -341,26 +270,29 @@ mod tests {
             resolve_thinking(
                 &model("gemini-3-pro-preview"),
                 &simple(Some(ThinkingLevel::Minimal))
-            ),
-            GoogleThinking::with_level(GoogleThinkingLevel::Low)
+            )
+            .unwrap(),
+            GoogleThinking::with_level(GoogleThinkingLevel::Minimal)
         );
         assert_eq!(
             resolve_thinking(
                 &model("gemini-3-pro-preview"),
                 &simple(Some(ThinkingLevel::Medium))
-            ),
-            GoogleThinking::with_level(GoogleThinkingLevel::High)
+            )
+            .unwrap(),
+            GoogleThinking::with_level(GoogleThinkingLevel::Medium)
         );
         assert_eq!(
             resolve_thinking(
                 &model("gemini-3-flash-preview"),
                 &simple(Some(ThinkingLevel::Medium))
-            ),
+            )
+            .unwrap(),
             GoogleThinking::with_level(GoogleThinkingLevel::Medium)
         );
         assert_eq!(
-            resolve_thinking(&model("gemma-4-27b"), &simple(Some(ThinkingLevel::Low))),
-            GoogleThinking::with_level(GoogleThinkingLevel::Minimal)
+            resolve_thinking(&model("gemma-4-27b"), &simple(Some(ThinkingLevel::Low))).unwrap(),
+            GoogleThinking::with_level(GoogleThinkingLevel::Low)
         );
     }
 
