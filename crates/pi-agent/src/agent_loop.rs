@@ -610,10 +610,6 @@ async fn execute_tool_calls_sequential(
         emit_tool_result_message(&message, emit).await;
         finalized_calls.push(finalized);
         messages.push(message);
-
-        if aborted(&signal) {
-            break;
-        }
     }
 
     ExecutedToolCallBatch {
@@ -654,13 +650,19 @@ async fn execute_tool_calls_parallel(
                 };
                 emit_tool_execution_end(&finalized, emit).await;
                 entries.push(Entry::Done(Box::new(finalized)));
-                if aborted(&signal) {
-                    break;
-                }
             }
             Preparation::Prepared { tool, args } => {
                 let call_signal = signal.clone();
                 entries.push(Entry::Pending(Box::pin(async move {
+                    if aborted(&call_signal) {
+                        let finalized = FinalizedToolCall {
+                            tool_call: tool_call.clone(),
+                            result: error_tool_result("Operation aborted"),
+                            is_error: true,
+                        };
+                        emit_tool_execution_end(&finalized, emit).await;
+                        return finalized;
+                    }
                     let executed = execute_prepared_tool_call(
                         context,
                         &tool,
@@ -684,9 +686,6 @@ async fn execute_tool_calls_parallel(
                     emit_tool_execution_end(&finalized, emit).await;
                     finalized
                 })));
-                if aborted(&signal) {
-                    break;
-                }
             }
         }
     }
@@ -720,6 +719,13 @@ async fn prepare_tool_call(
     config: &AgentLoopConfig,
     signal: &Option<AbortSignal>,
 ) -> Preparation {
+    if aborted(signal) {
+        return Preparation::Immediate {
+            result: error_tool_result("Operation aborted"),
+            is_error: true,
+        };
+    }
+
     let Some(tool) = context.find_tool(&tool_call.name).cloned() else {
         return Preparation::Immediate {
             result: error_tool_result(format!("Tool {} not found", tool_call.name)),
@@ -790,13 +796,6 @@ async fn prepare_tool_call(
                 args = replacement;
             }
         }
-    }
-
-    if aborted(signal) {
-        return Preparation::Immediate {
-            result: error_tool_result("Operation aborted"),
-            is_error: true,
-        };
     }
 
     Preparation::Prepared { tool, args }

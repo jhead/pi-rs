@@ -1204,6 +1204,77 @@ fn saw_user_text(context: &Context, needle: &str) -> bool {
 }
 
 #[tokio::test]
+async fn aborted_batches_account_for_every_call_without_running_skipped_tools() {
+    for mode in [ToolExecutionMode::Parallel, ToolExecutionMode::Sequential] {
+        let (handle, signal) = pi_core::AbortHandle::new();
+        let handle = Arc::new(handle);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let tracker = calls.clone();
+        let during_execute = handle.clone();
+        let tool = fn_tool("echo", empty_schema(), move |_| {
+            tracker.lock().push("execute".to_string());
+            during_execute.abort();
+            Ok(ToolResult::text("first executed"))
+        });
+        let tracker = calls.clone();
+        let mut config = base_config();
+        config.tool_execution = mode;
+        config.before_tool_call = Some(Arc::new(FnBefore(move |ctx: BeforeToolCallContext| {
+            tracker.lock().push(ctx.tool_call.id.clone());
+            if mode == ToolExecutionMode::Parallel && ctx.tool_call.id == "two" {
+                handle.abort();
+            }
+            None
+        })));
+        let script = ScriptedStream::new(vec![
+            Turn::Done(tool_use_message(vec![
+                tool_call("one", "echo", json!({})),
+                tool_call("two", "echo", json!({})),
+                tool_call("three", "missing", json!({})),
+            ])),
+            Turn::Failed(assistant_message(vec![], StopReason::Aborted)),
+        ]);
+        let mut run = agent_loop(
+            vec![user("begin")],
+            context_with_tools(vec![tool]),
+            config,
+            Some(signal),
+            script.into_stream_fn(),
+        );
+        let events = run.collect_events().await;
+        let messages = run.result().await.unwrap();
+        let results: Vec<_> = messages
+            .iter()
+            .filter_map(|m| match m {
+                AgentMessage::ToolResult(r) => Some((
+                    r.tool_call_id.as_str(),
+                    r.content[0].as_text().unwrap().text.as_str(),
+                )),
+                _ => None,
+            })
+            .collect();
+        let first = if mode == ToolExecutionMode::Parallel {
+            assert_eq!(*calls.lock(), ["one", "two"]);
+            "Operation aborted"
+        } else {
+            assert_eq!(*calls.lock(), ["one", "execute"]);
+            "first executed"
+        };
+        assert_eq!(
+            results,
+            [
+                ("one", first),
+                ("two", "Operation aborted"),
+                ("three", "Operation aborted")
+            ]
+        );
+        for kind in ["tool_execution_start", "tool_execution_end"] {
+            assert_eq!(events.iter().filter(|e| e.kind() == kind).count(), 3);
+        }
+    }
+}
+
+#[tokio::test]
 async fn unknown_tools_produce_an_error_tool_result() {
     let script = ScriptedStream::new(vec![
         Turn::Done(tool_use_message(vec![tool_call(
