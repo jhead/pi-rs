@@ -151,7 +151,6 @@ pub(crate) fn catalog() -> &'static Catalog {
 }
 
 /// Provider ids that ship a generated catalog, in generated order.
-
 pub fn builtin_provider_ids() -> Vec<String> {
     catalog().by_provider.keys().cloned().collect()
 }

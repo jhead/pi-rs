@@ -268,7 +268,7 @@ impl ModelRegistry {
     /// `AiError` an error event carries.
     pub fn client_for_model(&self, model: &Model) -> Result<ApiClientRef, CatalogError> {
         let inner = self.inner.read();
-        if !inner.providers.contains_key(&model.provider) {
+        if inner.provider(&model.provider).is_none() {
             return Err(CatalogError::UnknownProvider {
                 provider: model.provider.clone(),
             });
