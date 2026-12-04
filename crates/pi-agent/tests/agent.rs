@@ -478,6 +478,22 @@ async fn queued_messages_do_not_enter_the_transcript_until_drained() {
 }
 
 #[tokio::test]
+async fn preview_uses_queue_priority_and_drain_mode_without_consuming_messages() {
+    let (agent, _) = simple_agent(vec![]);
+    let first = AgentMessage::user_text("first");
+    let second = AgentMessage::user_text("second");
+    let later = AgentMessage::user_text("later");
+    agent.steer(first.clone());
+    agent.steer(second.clone());
+    agent.follow_up(later.clone());
+    assert_eq!(agent.peek_queued_messages(), vec![first.clone()]);
+    agent.set_steering_mode(QueueMode::All);
+    assert_eq!(agent.peek_queued_messages(), vec![first, second]);
+    agent.clear_steering_queue();
+    assert_eq!(agent.peek_queued_messages(), vec![later]);
+}
+
+#[tokio::test]
 async fn abort_without_an_active_run_is_a_no_op() {
     let (agent, _) = simple_agent(vec![]);
     agent.abort();

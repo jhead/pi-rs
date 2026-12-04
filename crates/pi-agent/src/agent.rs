@@ -111,6 +111,13 @@ impl PendingMessageQueue {
         !self.messages.is_empty()
     }
 
+    fn peek(&self) -> Vec<AgentMessage> {
+        match self.mode {
+            QueueMode::All => self.messages.clone(),
+            QueueMode::OneAtATime => self.messages.first().cloned().into_iter().collect(),
+        }
+    }
+
     fn drain(&mut self) -> Vec<AgentMessage> {
         match self.mode {
             QueueMode::All => std::mem::take(&mut self.messages),
@@ -294,6 +301,16 @@ impl Agent {
     pub fn clear_all_queues(&self) {
         self.clear_steering_queue();
         self.clear_follow_up_queue();
+    }
+
+    /// Preview the next batch without consuming it. Steering takes priority over follow-ups.
+    pub fn peek_queued_messages(&self) -> Vec<AgentMessage> {
+        let steering = self.inner.steering.lock();
+        if steering.has_items() {
+            steering.peek()
+        } else {
+            self.inner.follow_up.lock().peek()
+        }
     }
 
     pub fn has_queued_messages(&self) -> bool {
