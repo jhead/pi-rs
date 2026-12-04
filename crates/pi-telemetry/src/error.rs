@@ -19,6 +19,7 @@ pub enum AttributeScope {
     Start,
     End,
     Event(String),
+    Measurement,
 }
 
 impl std::fmt::Display for AttributeScope {
@@ -26,6 +27,7 @@ impl std::fmt::Display for AttributeScope {
         match self {
             AttributeScope::Start => f.write_str("start"),
             AttributeScope::End => f.write_str("end"),
+            AttributeScope::Measurement => f.write_str("measurement"),
             AttributeScope::Event(name) => write!(f, "event `{name}`"),
         }
     }

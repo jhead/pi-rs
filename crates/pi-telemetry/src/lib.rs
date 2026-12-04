@@ -46,7 +46,7 @@ pub mod memory;
 pub mod metrics;
 pub use metrics::{
     InstrumentOptions, MetricDefinition, MetricInstrument, MetricKind, RecordedMeasurement,
-    TelemetryMetrics,
+    TelemetryMetrics, TypedMetricInstrument, TypedMetrics,
 };
 pub mod noop;
 pub mod render;

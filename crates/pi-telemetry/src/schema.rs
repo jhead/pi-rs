@@ -689,7 +689,7 @@ impl TelemetryContext for TypedSpan {
     }
 }
 
-fn check_required_attributes(
+pub(crate) fn check_required_attributes(
     span: &str,
     scope: &AttributeScope,
     declared: &BTreeMap<String, RequiredAttributeDefinition>,
