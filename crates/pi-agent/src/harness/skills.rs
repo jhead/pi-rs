@@ -116,7 +116,7 @@ pub fn format_skill_invocation(skill: &Skill, additional_instructions: Option<&s
 /// Directories are traversed recursively. A directory containing a `SKILL.md`
 /// contributes exactly that skill and is not descended into further; otherwise
 /// its subdirectories are searched. Direct `.md` children of a *root* input
-/// directory also load as skills. Missing inputs are skipped silently.
+/// directory also load when their frontmatter declares a description. Missing inputs are skipped silently.
 pub async fn load_skills(env: &ExecutionEnvRef, dirs: &[String]) -> SkillLoadResult {
     let mut result = SkillLoadResult::default();
     for dir in dirs {
@@ -397,8 +397,10 @@ async fn load_skill_from_file(
         }
     };
 
+    let declared_skill = file_path.rsplit(['/', '\\']).next() == Some("SKILL.md");
     let parsed = match parse_frontmatter::<SkillFrontmatter>(&raw) {
         Ok(parsed) => parsed,
+        Err(_) if !declared_skill => return result,
         Err(message) => {
             result.diagnostics.push(SkillDiagnostic::new(
                 SkillDiagnosticCode::ParseFailed,
@@ -410,6 +412,9 @@ async fn load_skill_from_file(
     };
 
     let description = parsed.frontmatter.description.clone();
+    if !declared_skill && description.as_deref().is_none_or(|s| s.trim().is_empty()) {
+        return result;
+    }
     for error in validate_description(description.as_deref()) {
         result.diagnostics.push(SkillDiagnostic::new(
             SkillDiagnosticCode::InvalidMetadata,
@@ -663,6 +668,22 @@ mod tests {
         let result = load(&env, &["/work/skills"]).await;
         let names: Vec<&str> = result.skills.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, vec!["skills"]);
+    }
+
+    #[tokio::test]
+    async fn ordinary_markdown_in_skill_roots_is_ignored() {
+        let env = env_with(&[
+            ("/work/skills/README.md", "# Readme"),
+            (
+                "/work/skills/AGENTS.md",
+                "---\ndescription: [invalid\n---\nInstructions",
+            ),
+            ("/work/skills/notes.md", "---\ntitle: notes\n---\nNotes"),
+        ])
+        .await;
+        let result = load(&env, &["/work/skills"]).await;
+        assert!(result.skills.is_empty());
+        assert!(result.diagnostics.is_empty());
     }
 
     #[tokio::test]
