@@ -1439,6 +1439,75 @@ async fn structured_tool_errors_preserve_the_returned_content_and_details() {
 }
 
 #[tokio::test]
+async fn standalone_calls_share_hooks_and_forward_updates_while_the_tool_is_running() {
+    let gate = Gate::new();
+    let ready = gate.clone();
+    let update = gate.clone();
+    let tool = Arc::new(FnTool::new(
+        "nested",
+        value_schema(),
+        Arc::new(move |args, ctx, _| {
+            let ready = ready.clone();
+            Box::pin(async move {
+                ctx.emit_update(ToolResult::text("running"));
+                ready.wait().await;
+                Ok(ToolResult::text(arg_str(&args, "value")))
+            })
+        }),
+    ));
+    let call = tool_call("id", "nested", json!({"value":"before"}))
+        .as_tool_call()
+        .unwrap()
+        .clone();
+    let options = pi_agent::RunToolCallOptions {
+        context: AgentContext::default(),
+        assistant_message: text_message("caller"),
+        tools: vec![tool],
+        signal: None,
+        before_tool_call: Some(Arc::new(FnBefore(|ctx: BeforeToolCallContext| {
+            assert!(ctx.context.tools.is_empty());
+            Some(BeforeToolCallResult {
+                args: Some(json!({"value":"prepared"})),
+                ..Default::default()
+            })
+        }))),
+        after_tool_call: Some(Arc::new(FnAfter(|ctx: AfterToolCallContext| {
+            assert_eq!(ctx.result.text_output(), "prepared");
+            Ok(Some(AfterToolCallResult {
+                details: Some(json!("complete")),
+                ..Default::default()
+            }))
+        }))),
+        on_update: Some(Arc::new(move |partial| {
+            assert_eq!(partial.text_output(), "running");
+            update.open();
+        })),
+    };
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        pi_agent::run_tool_call(call.clone(), options.clone()),
+    )
+    .await
+    .unwrap();
+    assert!(!outcome.is_error);
+    assert!(outcome.duration_ms.is_some());
+    assert_eq!(outcome.result.details, Some(json!("complete")));
+    let (handle, signal) = pi_core::AbortHandle::new();
+    handle.abort();
+    let outcome = pi_agent::run_tool_call(
+        call,
+        pi_agent::RunToolCallOptions {
+            signal: Some(signal),
+            ..options
+        },
+    )
+    .await;
+    assert!(outcome.is_error);
+    assert_eq!(outcome.duration_ms, None);
+    assert_eq!(outcome.result.text_output(), "Operation aborted");
+}
+
+#[tokio::test]
 async fn unknown_tools_produce_an_error_tool_result() {
     let script = ScriptedStream::new(vec![
         Turn::Done(tool_use_message(vec![tool_call(

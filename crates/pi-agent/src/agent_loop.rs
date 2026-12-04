@@ -25,10 +25,10 @@ use serde_json::{Map, Value};
 
 use crate::error::AgentError;
 use crate::types::{
-    AfterToolCallContext, AgentContext, AgentEvent, AgentEventSink, AgentLoopConfig, AgentMessage,
-    AgentRequestUpdate, AgentToolRef, AgentTurnDecision, BeforeToolCallContext,
-    PrepareRequestContext, ToolContext, ToolExecutionMode, ToolResult, ToolUpdateCallback,
-    TurnContext,
+    AfterToolCall, AfterToolCallContext, AgentContext, AgentEvent, AgentEventSink, AgentLoopConfig,
+    AgentMessage, AgentRequestUpdate, AgentToolRef, AgentTurnDecision, BeforeToolCall,
+    BeforeToolCallContext, PrepareRequestContext, ToolContext, ToolExecutionMode, ToolResult,
+    ToolUpdateCallback, TurnContext,
 };
 
 /// A running agent loop: a channel of [`AgentEvent`]s plus the final transcript.
@@ -494,12 +494,59 @@ struct ExecutedToolCallBatch {
     terminate: bool,
 }
 
+/// Result of an individual tool invocation, including failures during validation and execution.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentToolCallOutcome {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    pub tool_call: ToolCall,
+    pub result: ToolResult,
+    pub is_error: bool,
+}
+
+/// Hooks see the original agent context even when a nested call uses its own executable tool set.
 #[derive(Clone)]
-struct FinalizedToolCall {
-    duration_ms: Option<u64>,
+pub struct RunToolCallOptions {
+    pub context: AgentContext,
+    pub assistant_message: AssistantMessage,
+    pub tools: Vec<AgentToolRef>,
+    pub before_tool_call: Option<Arc<dyn BeforeToolCall>>,
+    pub after_tool_call: Option<Arc<dyn AfterToolCall>>,
+    pub signal: Option<AbortSignal>,
+    pub on_update: Option<ToolUpdateCallback>,
+}
+
+/// Run one tool through the loop's validation and hooks without creating transcript entries.
+pub async fn run_tool_call(
     tool_call: ToolCall,
-    result: ToolResult,
-    is_error: bool,
+    options: RunToolCallOptions,
+) -> AgentToolCallOutcome {
+    let preparation = prepare_tool_call(
+        &options.context,
+        &options.assistant_message,
+        &tool_call,
+        &options.tools,
+        &options.before_tool_call,
+        &options.signal,
+    )
+    .await;
+    let on_update = |partial| -> BoxFuture<'static, ()> {
+        if let Some(callback) = &options.on_update {
+            callback(partial);
+        }
+        Box::pin(std::future::ready(()))
+    };
+    execute_preparation(
+        &options.context,
+        &options.assistant_message,
+        &tool_call,
+        preparation,
+        &options.after_tool_call,
+        &options.signal,
+        &on_update,
+    )
+    .await
 }
 
 enum Preparation {
@@ -516,7 +563,7 @@ fn error_tool_result(message: impl Into<String>) -> ToolResult {
     }
 }
 
-fn should_terminate_tool_batch(finalized: &[FinalizedToolCall]) -> bool {
+fn should_terminate_tool_batch(finalized: &[AgentToolCallOutcome]) -> bool {
     !finalized.is_empty() && finalized.iter().all(|f| f.result.terminate == Some(true))
 }
 
@@ -532,7 +579,7 @@ async fn fail_tool_calls_from_truncated_message(
     let mut messages = Vec::new();
     for tool_call in tool_calls {
         emit_tool_execution_start(emit, tool_call).await;
-        let finalized = FinalizedToolCall {
+        let finalized = AgentToolCallOutcome {
             duration_ms: None,
             tool_call: tool_call.clone(),
             result: error_tool_result(format!(
@@ -591,31 +638,25 @@ async fn execute_tool_calls_sequential(
     for tool_call in tool_calls {
         emit_tool_execution_start(emit, tool_call).await;
 
-        let preparation =
-            prepare_tool_call(context, assistant_message, tool_call, config, &signal).await;
-        let finalized = match preparation {
-            Preparation::Immediate { result, is_error } => FinalizedToolCall {
-                duration_ms: None,
-                tool_call: tool_call.clone(),
-                result,
-                is_error,
-            },
-            Preparation::Prepared { tool, args } => {
-                let executed =
-                    execute_prepared_tool_call(context, &tool, tool_call, &args, &signal, emit)
-                        .await;
-                finalize_executed_tool_call(
-                    context,
-                    assistant_message,
-                    tool_call,
-                    &args,
-                    executed,
-                    config,
-                    &signal,
-                )
-                .await
-            }
-        };
+        let preparation = prepare_tool_call(
+            context,
+            assistant_message,
+            tool_call,
+            &context.tools,
+            &config.before_tool_call,
+            &signal,
+        )
+        .await;
+        let finalized = execute_preparation(
+            context,
+            assistant_message,
+            tool_call,
+            preparation,
+            &config.after_tool_call,
+            &signal,
+            &emit_updates(tool_call, emit),
+        )
+        .await;
 
         emit_tool_execution_end(&finalized, emit).await;
         let message = create_tool_result_message(&finalized);
@@ -640,9 +681,9 @@ async fn execute_tool_calls_parallel(
 ) -> ExecutedToolCallBatch {
     enum Entry<'a> {
         // Boxed so the already-finalized arm does not inflate every slot in the
-        // vector to the size of a `FinalizedToolCall`.
-        Done(Box<FinalizedToolCall>),
-        Pending(BoxFuture<'a, FinalizedToolCall>),
+        // vector to the size of a `AgentToolCallOutcome`.
+        Done(Box<AgentToolCallOutcome>),
+        Pending(BoxFuture<'a, AgentToolCallOutcome>),
     }
 
     let mut entries: Vec<Entry<'_>> = Vec::new();
@@ -651,11 +692,18 @@ async fn execute_tool_calls_parallel(
     for tool_call in tool_calls {
         emit_tool_execution_start(emit, tool_call).await;
 
-        let preparation =
-            prepare_tool_call(context, assistant_message, tool_call, config, &signal).await;
+        let preparation = prepare_tool_call(
+            context,
+            assistant_message,
+            tool_call,
+            &context.tools,
+            &config.before_tool_call,
+            &signal,
+        )
+        .await;
         match preparation {
             Preparation::Immediate { result, is_error } => {
-                let finalized = FinalizedToolCall {
+                let finalized = AgentToolCallOutcome {
                     duration_ms: None,
                     tool_call: tool_call.clone(),
                     result,
@@ -664,36 +712,17 @@ async fn execute_tool_calls_parallel(
                 emit_tool_execution_end(&finalized, emit).await;
                 entries.push(Entry::Done(Box::new(finalized)));
             }
-            Preparation::Prepared { tool, args } => {
+            prepared @ Preparation::Prepared { .. } => {
                 let call_signal = signal.clone();
                 entries.push(Entry::Pending(Box::pin(async move {
-                    if aborted(&call_signal) {
-                        let finalized = FinalizedToolCall {
-                            duration_ms: None,
-                            tool_call: tool_call.clone(),
-                            result: error_tool_result("Operation aborted"),
-                            is_error: true,
-                        };
-                        emit_tool_execution_end(&finalized, emit).await;
-                        return finalized;
-                    }
-                    let executed = execute_prepared_tool_call(
-                        context,
-                        &tool,
-                        tool_call,
-                        &args,
-                        &call_signal,
-                        emit,
-                    )
-                    .await;
-                    let finalized = finalize_executed_tool_call(
+                    let finalized = execute_preparation(
                         context,
                         assistant_message,
                         tool_call,
-                        &args,
-                        executed,
-                        config,
+                        prepared,
+                        &config.after_tool_call,
                         &call_signal,
+                        &emit_updates(tool_call, emit),
                     )
                     .await;
                     // Completion order, before the source-ordered artifacts below.
@@ -730,7 +759,8 @@ async fn prepare_tool_call(
     context: &AgentContext,
     assistant_message: &AssistantMessage,
     tool_call: &ToolCall,
-    config: &AgentLoopConfig,
+    tools: &[AgentToolRef],
+    before_tool_call: &Option<Arc<dyn BeforeToolCall>>,
     signal: &Option<AbortSignal>,
 ) -> Preparation {
     if aborted(signal) {
@@ -740,7 +770,7 @@ async fn prepare_tool_call(
         };
     }
 
-    let Some(tool) = context.find_tool(&tool_call.name).cloned() else {
+    let Some(tool) = tools.iter().find(|t| t.name() == tool_call.name).cloned() else {
         return Preparation::Immediate {
             result: error_tool_result(format!("Tool {} not found", tool_call.name)),
             is_error: true,
@@ -769,7 +799,7 @@ async fn prepare_tool_call(
             }
         };
 
-    if let Some(hook) = &config.before_tool_call {
+    if let Some(hook) = before_tool_call {
         let before = hook
             .before_tool_call(
                 BeforeToolCallContext {
@@ -815,6 +845,53 @@ async fn prepare_tool_call(
     Preparation::Prepared { tool, args }
 }
 
+type ToolUpdateSink<'a> = dyn Fn(ToolResult) -> BoxFuture<'static, ()> + Send + Sync + 'a;
+
+fn emit_updates<'a>(
+    call: &'a ToolCall,
+    emit: &'a AgentEventSink,
+) -> impl Fn(ToolResult) -> BoxFuture<'static, ()> + 'a {
+    move |partial_result| {
+        emit(AgentEvent::ToolExecutionUpdate {
+            tool_call_id: call.id.clone(),
+            tool_name: call.name.clone(),
+            args: Value::Object(call.arguments.clone()),
+            partial_result,
+        })
+    }
+}
+
+async fn execute_preparation(
+    context: &AgentContext,
+    assistant: &AssistantMessage,
+    call: &ToolCall,
+    preparation: Preparation,
+    after: &Option<Arc<dyn AfterToolCall>>,
+    signal: &Option<AbortSignal>,
+    on_update: &ToolUpdateSink<'_>,
+) -> AgentToolCallOutcome {
+    let (result, is_error) = match preparation {
+        Preparation::Immediate { result, is_error } => (result, is_error),
+        Preparation::Prepared { .. } if aborted(signal) => {
+            (error_tool_result("Operation aborted"), true)
+        }
+        Preparation::Prepared { tool, args } => {
+            let executed =
+                execute_prepared_tool_call(context, &tool, call, &args, signal, on_update).await;
+            return finalize_executed_tool_call(
+                context, assistant, call, &args, executed, after, signal,
+            )
+            .await;
+        }
+    };
+    AgentToolCallOutcome {
+        tool_call: call.clone(),
+        result,
+        is_error,
+        duration_ms: None,
+    }
+}
+
 struct ExecutedToolCall {
     duration_ms: u64,
     result: ToolResult,
@@ -827,38 +904,35 @@ async fn execute_prepared_tool_call(
     tool_call: &ToolCall,
     args: &Value,
     signal: &Option<AbortSignal>,
-    emit: &AgentEventSink,
+    on_update: &ToolUpdateSink<'_>,
 ) -> ExecutedToolCall {
-    // `Some(buffer)` means "still accepting"; `take()` latches it closed the way
-    // upstream's `acceptingUpdates` flag does, so post-settlement calls are dropped.
-    let buffer: Arc<Mutex<Option<Vec<ToolResult>>>> = Arc::new(Mutex::new(Some(Vec::new())));
-    let sink = buffer.clone();
-    let on_update: ToolUpdateCallback = Arc::new(move |partial: ToolResult| {
-        if let Some(pending) = sink.lock().as_mut() {
-            pending.push(partial);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let sender = Arc::new(Mutex::new(Some(tx)));
+    let active_sender = sender.clone();
+    let enqueue_update: ToolUpdateCallback = Arc::new(move |partial| {
+        if let Some(tx) = active_sender.lock().as_ref() {
+            let _ = tx.send(partial);
         }
     });
-
     let tool_context = ToolContext::new(context.env.clone())
         .with_tool_call_id(tool_call.id.clone())
-        .with_on_update(on_update);
-    let start = std::time::Instant::now();
-    let outcome = tool
-        .execute(args.clone(), &tool_context, signal.clone())
-        .await;
-
-    let duration_ms = (start.elapsed().as_secs_f64() * 1000.0).round() as u64;
-
-    let updates = buffer.lock().take().unwrap_or_default();
-    for partial in updates {
-        emit(AgentEvent::ToolExecutionUpdate {
-            tool_call_id: tool_call.id.clone(),
-            tool_name: tool_call.name.clone(),
-            args: Value::Object(tool_call.arguments.clone()),
-            partial_result: partial,
-        })
-        .await;
-    }
+        .with_on_update(enqueue_update);
+    let execute = async {
+        let start = std::time::Instant::now();
+        let outcome = tool
+            .execute(args.clone(), &tool_context, signal.clone())
+            .await;
+        let duration_ms = (start.elapsed().as_secs_f64() * 1000.0).round() as u64;
+        // Latch updates closed even if the tool retained its callback after returning.
+        sender.lock().take();
+        (outcome, duration_ms)
+    };
+    let forward = async {
+        while let Some(partial_result) = rx.recv().await {
+            on_update(partial_result).await;
+        }
+    };
+    let ((outcome, duration_ms), ()) = tokio::join!(execute, forward);
 
     match outcome {
         Ok(result) => ExecutedToolCall {
@@ -881,13 +955,13 @@ async fn finalize_executed_tool_call(
     tool_call: &ToolCall,
     args: &Value,
     executed: ExecutedToolCall,
-    config: &AgentLoopConfig,
+    after_tool_call: &Option<Arc<dyn AfterToolCall>>,
     signal: &Option<AbortSignal>,
-) -> FinalizedToolCall {
+) -> AgentToolCallOutcome {
     let mut result = executed.result;
     let mut is_error = executed.is_error;
 
-    if let Some(hook) = &config.after_tool_call {
+    if let Some(hook) = after_tool_call {
         let outcome = hook
             .after_tool_call(
                 AfterToolCallContext {
@@ -929,7 +1003,7 @@ async fn finalize_executed_tool_call(
         }
     }
 
-    FinalizedToolCall {
+    AgentToolCallOutcome {
         duration_ms: Some(executed.duration_ms),
         tool_call: tool_call.clone(),
         result,
@@ -946,7 +1020,7 @@ async fn emit_tool_execution_start(emit: &AgentEventSink, tool_call: &ToolCall) 
     .await;
 }
 
-async fn emit_tool_execution_end(finalized: &FinalizedToolCall, emit: &AgentEventSink) {
+async fn emit_tool_execution_end(finalized: &AgentToolCallOutcome, emit: &AgentEventSink) {
     emit(AgentEvent::ToolExecutionEnd {
         tool_call_id: finalized.tool_call.id.clone(),
         tool_name: finalized.tool_call.name.clone(),
@@ -957,7 +1031,7 @@ async fn emit_tool_execution_end(finalized: &FinalizedToolCall, emit: &AgentEven
     .await;
 }
 
-fn create_tool_result_message(finalized: &FinalizedToolCall) -> ToolResultMessage {
+fn create_tool_result_message(finalized: &AgentToolCallOutcome) -> ToolResultMessage {
     ToolResultMessage {
         tool_call_id: finalized.tool_call.id.clone(),
         tool_name: finalized.tool_call.name.clone(),

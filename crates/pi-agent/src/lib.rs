@@ -32,7 +32,8 @@ pub mod types;
 
 pub use agent::{Agent, AgentEventListener, AgentOptions, InitialAgentState, Subscription};
 pub use agent_loop::{
-    agent_loop, agent_loop_continue, run_agent_loop, run_agent_loop_continue, AgentRun,
+    agent_loop, agent_loop_continue, run_agent_loop, run_agent_loop_continue, run_tool_call,
+    AgentRun, AgentToolCallOutcome, RunToolCallOptions,
 };
 pub use error::AgentError;
 pub use stream_fn::{default_stream_fn, resolve_stream_fn, set_default_stream_fn};
