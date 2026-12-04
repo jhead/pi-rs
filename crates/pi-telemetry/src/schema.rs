@@ -651,6 +651,13 @@ impl TypedSpan {
 }
 
 impl TelemetryContext for TypedSpan {
+    fn carrier(&self) -> Option<crate::TelemetryCarrier> {
+        self.guard.carrier()
+    }
+    fn propagation(&self) -> Option<Arc<dyn crate::TelemetryPropagation>> {
+        self.guard.propagation()
+    }
+
     fn start_span(&self, options: SpanOptions) -> Span {
         self.guard.start_span(options)
     }

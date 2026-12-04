@@ -13,7 +13,7 @@
 //! RAII [`SpanGuard`] layered over an object-safe sink trait:
 //!
 //! - [`TelemetryContext`] is the object-safe extension point, used as
-//!   `Arc<dyn TelemetryContext>`. It has exactly one method, [`TelemetryContext::start_span`].
+//!   `Arc<dyn TelemetryContext>`. Its required method is [`TelemetryContext::start_span`].
 //! - [`TelemetrySpan`] is what an adapter implements for one live span. Callers
 //!   never name it directly; they hold a [`Span`], a cheap `Arc` handle that is
 //!   itself a `TelemetryContext` (upstream's `TelemetrySpan extends TelemetryContext`).
@@ -44,6 +44,8 @@ use serde::{Deserialize, Serialize};
 pub mod error;
 pub mod memory;
 pub mod noop;
+pub mod propagation;
+pub use propagation::{SpanLink, TelemetryCarrier, TelemetryPropagation};
 pub mod schema;
 pub mod testing;
 
@@ -192,6 +194,8 @@ pub struct SpanOptions {
     pub name: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub attributes: SpanAttributes,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<SpanLink>,
 }
 
 impl SpanOptions {
@@ -199,6 +203,7 @@ impl SpanOptions {
         Self {
             name: name.into(),
             attributes: SpanAttributes::new(),
+            links: Vec::new(),
         }
     }
 
@@ -307,6 +312,13 @@ pub enum SpanOutcome {
 /// live [`Span`] also implements it, which is how explicit parentage is
 /// propagated (upstream: `TelemetrySpan extends TelemetryContext`).
 pub trait TelemetryContext: Send + Sync + 'static {
+    fn carrier(&self) -> Option<TelemetryCarrier> {
+        None
+    }
+    fn propagation(&self) -> Option<Arc<dyn TelemetryPropagation>> {
+        None
+    }
+
     /// Start a child span. Adapters must not fail or block: recording is
     /// passive diagnostics and must never change whether the caller's work
     /// runs, succeeds or fails.
@@ -318,6 +330,14 @@ pub trait TelemetryContext: Send + Sync + 'static {
 /// Every method is passive: it must not panic, must ignore payloads it cannot
 /// use, and must be inert once the span has been settled by [`TelemetrySpan::end`].
 pub trait TelemetrySpan: Send + Sync + 'static {
+    fn carrier(&self) -> Option<TelemetryCarrier> {
+        None
+    }
+    fn propagation(&self) -> Option<Arc<dyn TelemetryPropagation>> {
+        None
+    }
+    fn add_link(&self, _link: SpanLink) {}
+
     fn start_span(&self, options: SpanOptions) -> Span;
     fn add_event(&self, name: &str, attributes: SpanAttributes);
     fn set_attributes(&self, attributes: SpanAttributes);
@@ -350,6 +370,10 @@ impl Span {
         self.0.add_event(name, attributes);
     }
 
+    pub fn add_link(&self, link: SpanLink) {
+        self.0.add_link(link);
+    }
+
     pub fn set_attributes(&self, attributes: SpanAttributes) {
         self.0.set_attributes(attributes);
     }
@@ -370,6 +394,13 @@ impl Span {
 }
 
 impl TelemetryContext for Span {
+    fn carrier(&self) -> Option<TelemetryCarrier> {
+        self.0.carrier()
+    }
+    fn propagation(&self) -> Option<Arc<dyn TelemetryPropagation>> {
+        self.0.propagation()
+    }
+
     fn start_span(&self, options: SpanOptions) -> Span {
         self.0.start_span(options)
     }
@@ -432,6 +463,13 @@ impl SpanGuard {
 }
 
 impl TelemetryContext for SpanGuard {
+    fn carrier(&self) -> Option<TelemetryCarrier> {
+        self.span.carrier()
+    }
+    fn propagation(&self) -> Option<Arc<dyn TelemetryPropagation>> {
+        self.span.propagation()
+    }
+
     fn start_span(&self, options: SpanOptions) -> Span {
         self.span.start_span(options)
     }

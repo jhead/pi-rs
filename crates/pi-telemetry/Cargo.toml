@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Vendor-neutral telemetry contracts and in-memory adapter (port of @earendil-works/pi-telemetry)"
 
 [dependencies]
+uuid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 parking_lot.workspace = true

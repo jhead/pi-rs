@@ -1,7 +1,7 @@
 //! In-memory recording adapter.
 //!
 //! Port of `.upstream/packages/telemetry/src/memory.ts`. Backend-neutral
-//! reference implementation: deterministic ids, no timestamps, unbounded
+//! reference implementation: sequential local ids and unbounded
 //! process-local storage. Create a fresh instance per test or recording scope.
 
 use std::sync::Arc;
@@ -9,10 +9,10 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use crate::noop::noop_span;
 use crate::{
     Span, SpanAttributes, SpanOptions, SpanOutcome, SpanStatus, TelemetryContext, TelemetrySpan,
 };
+use crate::{SpanLink, TelemetryCarrier, TelemetryPropagation};
 
 /// Detached snapshot of one recorded event.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -29,6 +29,12 @@ pub struct RecordedTelemetryEvent {
 pub struct RecordedTelemetrySpan {
     pub id: u64,
     pub parent_id: Option<u64>,
+    #[serde(default)]
+    pub context: TelemetryCarrier,
+    #[serde(default)]
+    pub parent_context: Option<TelemetryCarrier>,
+    #[serde(default)]
+    pub links: Vec<SpanLink>,
     pub name: String,
     #[serde(default)]
     pub attributes: SpanAttributes,
@@ -50,6 +56,7 @@ struct SpanRecord {
 #[derive(Debug, Default)]
 struct State {
     spans: Vec<SpanRecord>,
+    scope: String,
     next_span_id: u64,
     next_end_sequence: u64,
 }
@@ -58,6 +65,7 @@ impl State {
     fn new() -> Self {
         Self {
             spans: Vec::new(),
+            scope: uuid::Uuid::new_v4().to_string(),
             next_span_id: 1,
             next_end_sequence: 1,
         }
@@ -78,13 +86,34 @@ impl State {
             .is_some_and(|record| record.snapshot.settled)
     }
 
-    fn create(&mut self, parent_id: Option<u64>, options: SpanOptions) -> u64 {
+    fn create(&mut self, parent: Option<TelemetryCarrier>, options: SpanOptions) -> u64 {
         let id = self.next_span_id;
         self.next_span_id += 1;
+        let parent_id = parent.as_ref().and_then(|p| {
+            (p["pi-memory-scope"] == self.scope)
+                .then(|| p["pi-memory-span"].parse().ok())
+                .flatten()
+        });
+        let trace = parent
+            .as_ref()
+            .map(|p| p["pi-memory-trace"].clone())
+            .unwrap_or_else(|| format!("{}:{id}", self.scope));
+        let context = TelemetryCarrier::from([
+            ("pi-memory-scope".into(), self.scope.clone()),
+            ("pi-memory-span".into(), id.to_string()),
+            ("pi-memory-trace".into(), trace),
+        ]);
         self.spans.push(SpanRecord {
             snapshot: RecordedTelemetrySpan {
                 id,
                 parent_id,
+                context,
+                parent_context: parent,
+                links: options
+                    .links
+                    .into_iter()
+                    .filter(|link| valid_carrier(&link.context))
+                    .collect(),
                 name: options.name,
                 attributes: options.attributes,
                 events: Vec::new(),
@@ -124,12 +153,14 @@ impl State {
 #[derive(Debug, Clone)]
 pub struct InMemoryTelemetryContext {
     state: Arc<Mutex<State>>,
+    parent: Option<TelemetryCarrier>,
 }
 
 impl InMemoryTelemetryContext {
     pub fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(State::new())),
+            parent: None,
         }
     }
 
@@ -155,41 +186,103 @@ impl Default for InMemoryTelemetryContext {
     }
 }
 
-impl TelemetryContext for InMemoryTelemetryContext {
-    fn start_span(&self, options: SpanOptions) -> Span {
-        start_span(&self.state, None, options)
+fn valid_carrier(carrier: &TelemetryCarrier) -> bool {
+    ["pi-memory-scope", "pi-memory-span", "pi-memory-trace"]
+        .iter()
+        .all(|key| carrier.contains_key(*key))
+}
+
+impl TelemetryPropagation for InMemoryTelemetryContext {
+    fn inject(&self, context: &dyn TelemetryContext) -> Option<TelemetryCarrier> {
+        context.carrier().filter(valid_carrier)
+    }
+
+    fn extract(&self, carrier: Option<TelemetryCarrier>) -> Arc<dyn TelemetryContext> {
+        let parent = carrier.filter(valid_carrier).map(|mut c| {
+            c.retain(|k, _| {
+                matches!(
+                    k.as_str(),
+                    "pi-memory-scope" | "pi-memory-span" | "pi-memory-trace"
+                )
+            });
+            c
+        });
+        Arc::new(Self {
+            state: self.state.clone(),
+            parent,
+        })
     }
 }
 
-fn start_span(state: &Arc<Mutex<State>>, parent_id: Option<u64>, options: SpanOptions) -> Span {
-    let id = {
-        let mut locked = state.lock();
-        // A child of a settled span is not recorded; upstream falls back to the
-        // no-op context so the caller's callback still runs.
-        if parent_id.is_some_and(|parent| locked.is_settled(parent)) {
-            return noop_span();
-        }
-        locked.create(parent_id, options)
-    };
-    Span::new(Arc::new(InMemorySpan {
-        state: state.clone(),
-        id,
-    }))
+impl TelemetryContext for InMemoryTelemetryContext {
+    fn carrier(&self) -> Option<TelemetryCarrier> {
+        self.parent.clone()
+    }
+
+    fn propagation(&self) -> Option<Arc<dyn TelemetryPropagation>> {
+        Some(Arc::new(self.clone()))
+    }
+
+    fn start_span(&self, options: SpanOptions) -> Span {
+        let id = self.state.lock().create(self.parent.clone(), options);
+        Span::new(Arc::new(InMemorySpan {
+            recorder: self.clone(),
+            id,
+        }))
+    }
 }
 
 #[derive(Debug)]
 struct InMemorySpan {
-    state: Arc<Mutex<State>>,
+    recorder: InMemoryTelemetryContext,
+    // Zero is an inert child of a settled span. It retains recorder capabilities.
     id: u64,
 }
 
 impl TelemetrySpan for InMemorySpan {
-    fn start_span(&self, options: SpanOptions) -> Span {
-        start_span(&self.state, Some(self.id), options)
+    fn carrier(&self) -> Option<TelemetryCarrier> {
+        self.recorder
+            .state
+            .lock()
+            .record_mut(self.id)
+            .map(|r| r.snapshot.context.clone())
     }
 
+    fn propagation(&self) -> Option<Arc<dyn TelemetryPropagation>> {
+        self.recorder.propagation()
+    }
+
+    fn start_span(&self, options: SpanOptions) -> Span {
+        let mut state = self.recorder.state.lock();
+        let id = if self.id == 0 || state.is_settled(self.id) {
+            0
+        } else {
+            let context = state
+                .record_mut(self.id)
+                .map(|r| r.snapshot.context.clone());
+            state.create(context, options)
+        };
+        Span::new(Arc::new(InMemorySpan {
+            recorder: self.recorder.clone(),
+            id,
+        }))
+    }
+
+    fn add_link(&self, link: SpanLink) {
+        if valid_carrier(&link.context) {
+            if let Some(r) = self
+                .recorder
+                .state
+                .lock()
+                .record_mut(self.id)
+                .filter(|r| !r.snapshot.settled)
+            {
+                r.snapshot.links.push(link);
+            }
+        }
+    }
     fn add_event(&self, name: &str, attributes: SpanAttributes) {
-        let mut state = self.state.lock();
+        let mut state = self.recorder.state.lock();
         let Some(record) = state.record_mut(self.id) else {
             return;
         };
@@ -203,7 +296,7 @@ impl TelemetrySpan for InMemorySpan {
     }
 
     fn set_attributes(&self, attributes: SpanAttributes) {
-        let mut state = self.state.lock();
+        let mut state = self.recorder.state.lock();
         let Some(record) = state.record_mut(self.id) else {
             return;
         };
@@ -214,7 +307,7 @@ impl TelemetrySpan for InMemorySpan {
     }
 
     fn set_status(&self, status: SpanStatus) {
-        let mut state = self.state.lock();
+        let mut state = self.recorder.state.lock();
         let Some(record) = state.record_mut(self.id) else {
             return;
         };
@@ -226,6 +319,6 @@ impl TelemetrySpan for InMemorySpan {
     }
 
     fn end(&self, outcome: SpanOutcome) {
-        self.state.lock().settle(self.id, outcome);
+        self.recorder.state.lock().settle(self.id, outcome);
     }
 }
