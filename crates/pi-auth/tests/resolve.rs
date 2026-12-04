@@ -60,7 +60,7 @@ impl OAuthFlow for CountingOAuth {
         }
         Ok(OAuthCredential::new(
             format!("refreshed-access-{count}"),
-            credential.refresh.clone(),
+            format!("{}-{count}", credential.refresh),
             now_ms() + self.lifetime_ms,
         ))
     }
@@ -294,6 +294,46 @@ async fn an_expiring_token_is_refreshed_and_persisted() {
     // The rotated credential is written back before the lock is released.
     let stored = credentials.read("counting", None).await.unwrap().unwrap();
     assert_eq!(stored.as_oauth().unwrap().access, "refreshed-access-1");
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_during_rotation_preserves_the_new_refresh_token() {
+    let refreshes = Arc::new(AtomicUsize::new(0));
+    let provider = oauth_provider(Arc::new(CountingOAuth::new(refreshes.clone())));
+    let store = Arc::new(InMemoryCredentialStore::with_credentials([(
+        "counting".to_string(),
+        expired_credential(),
+    )]));
+    let (handle, signal) = pi_core::options::AbortHandle::new();
+    let task_store = store.clone();
+    let task = tokio::spawn(async move {
+        resolve_provider_auth(
+            &provider,
+            task_store,
+            MapAuthContext::new().shared(),
+            &AuthResolutionOverrides {
+                signal: Some(signal),
+                ..Default::default()
+            },
+        )
+        .await
+    });
+    while refreshes.load(Ordering::SeqCst) == 0 {
+        tokio::task::yield_now().await;
+    }
+    handle.abort();
+    assert!(matches!(task.await.unwrap(), Err(AuthError::Cancelled)));
+    // Taking the same lock waits until persistence has finished.
+    let saved = store
+        .modify(
+            "counting",
+            pi_auth::mutation_fn(|_| async { Ok(None) }),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.as_oauth().unwrap().refresh, "refresh-token-1");
 }
 
 /// The core single-flight guarantee: ten concurrent callers, one refresh.

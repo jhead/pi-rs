@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pi_core::message::now_ms;
-use pi_core::options::{AbortSignal, ProviderEnv};
+use pi_core::options::{AbortHandle, AbortSignal, ProviderEnv};
 
 use crate::context::{overlay_env, AuthContext};
 use crate::credential_store::{mutation_fn, CredentialStore};
@@ -61,10 +61,20 @@ pub async fn resolve_provider_auth(
     overrides: &AuthResolutionOverrides,
 ) -> Result<Option<AuthResult>, AuthError> {
     let signal = overrides.signal();
-    if signal.is_aborted() {
-        return Err(AuthError::Cancelled);
+    tokio::select! {
+        biased;
+        _ = signal.aborted() => Err(AuthError::Cancelled),
+        result = resolve_with_signal(provider, credentials, auth_context, overrides, signal.clone()) => result,
     }
+}
 
+async fn resolve_with_signal(
+    provider: &AuthProvider,
+    credentials: Arc<dyn CredentialStore>,
+    auth_context: Arc<dyn AuthContext>,
+    overrides: &AuthResolutionOverrides,
+    signal: AbortSignal,
+) -> Result<Option<AuthResult>, AuthError> {
     let request_context = if overrides.env.is_empty() {
         auth_context
     } else {
@@ -164,21 +174,31 @@ async fn resolve_stored_oauth(
     let minimum_validity_ms =
         DEFAULT_OAUTH_MINIMUM_VALIDITY_MS.max(min_oauth_validity_ms.unwrap_or(0));
     let expires_soon = move |credential: &OAuthCredential| -> bool {
-        now_ms() + minimum_validity_ms >= credential.expires
+        now_ms().saturating_add(minimum_validity_ms) >= credential.expires
     };
 
     let mut credential = stored;
 
     if expires_soon(&credential) {
         let refresh_flow = oauth.clone();
-        let refresh_signal = signal.clone();
+        // Drop cancels a pending lock acquisition even if a caller drops its future.
+        // Once the mutation starts, only its own timeout may interrupt token rotation.
+        let (cancel_lock_wait, wait_signal) = AbortHandle::new();
+        let cancel_on_drop =
+            CancelLockWait(Arc::new(parking_lot::Mutex::new(Some(cancel_lock_wait))));
+        let lock_wait = cancel_on_drop.0.clone();
         let owner = provider_id.to_string();
 
         let mutation = mutation_fn(move |current| {
             let flow = refresh_flow.clone();
-            let signal = refresh_signal.clone();
+            let lock_wait = lock_wait.clone();
+            let signal = signal.clone();
             let owner = owner.clone();
             async move {
+                lock_wait.lock().take();
+                if signal.is_aborted() {
+                    return Err(AuthError::Cancelled);
+                }
                 // Logged out, or replaced by an api-key credential, meanwhile.
                 let Some(Credential::OAuth(current)) = current else {
                     return Ok(None);
@@ -187,12 +207,14 @@ async fn resolve_stored_oauth(
                 if !expires_soon(&current) {
                     return Ok(None);
                 }
+                let (refresh_handle, refresh_signal) = AbortHandle::new();
                 let refreshed = tokio::time::timeout(
                     DEFAULT_OAUTH_REFRESH_TIMEOUT,
-                    flow.refresh(&current, signal),
+                    flow.refresh(&current, refresh_signal),
                 )
                 .await
                 .unwrap_or_else(|_| {
+                    refresh_handle.abort();
                     Err(AuthError::timed_out(
                         "OAuth refresh timed out after 15000ms",
                     ))
@@ -205,15 +227,23 @@ async fn resolve_stored_oauth(
             }
         });
 
-        let post = credentials
-            .modify(provider_id, mutation, Some(signal.clone()))
-            .await
-            .map_err(|error| match error {
-                AuthError::Cancelled | AuthError::OAuth { .. } => error,
-                other => AuthError::auth(format!(
-                    "Credential store modify failed for {provider_id}: {other}"
-                )),
-            })?;
+        // A cancelled caller returns immediately. The detached task still owns the
+        // store lock and writes any rotated token before releasing it.
+        let id = provider_id.to_string();
+        let post =
+            tokio::spawn(async move { credentials.modify(&id, mutation, Some(wait_signal)).await })
+                .await
+                .map_err(|error| {
+                    AuthError::auth(format!(
+                        "OAuth refresh task failed for {provider_id}: {error}"
+                    ))
+                })?
+                .map_err(|error| match error {
+                    AuthError::Cancelled | AuthError::OAuth { .. } => error,
+                    other => AuthError::auth(format!(
+                        "Credential store modify failed for {provider_id}: {other}"
+                    )),
+                })?;
 
         let Some(Credential::OAuth(post)) = post else {
             // Logged out meanwhile.
@@ -246,6 +276,16 @@ async fn resolve_stored_oauth(
         env: Default::default(),
         source: Some("OAuth".to_string()),
     }))
+}
+
+struct CancelLockWait(Arc<parking_lot::Mutex<Option<AbortHandle>>>);
+
+impl Drop for CancelLockWait {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.lock().take() {
+            handle.abort();
+        }
+    }
 }
 
 async fn resolve_api_key(
