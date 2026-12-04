@@ -12,7 +12,7 @@ The [upstream comparison and port status](TODO.md) track which changes from Pi
 
 ## Quick start
 
-Add the facade to your application's `Cargo.toml`.
+With Rust 1.88 or later, add the facade to your application's `Cargo.toml`.
 
 ```toml
 [dependencies]
