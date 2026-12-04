@@ -43,7 +43,7 @@ SQLite and reloaded.
 
 ## Using it over FFI
 
-The SDK is written to be called from Swift. Beyond the ordinary async API:
+Swift hosts supply the FFI bindings. Two Rust modules support that bridge.
 
 - **`pi_sdk::blocking`** — a `Runtime` you own plus `prompt_text_blocking`,
   `prompt_text_streaming` (callback per event) and `prompt_text_background`
@@ -53,9 +53,9 @@ The SDK is written to be called from Swift. Beyond the ordinary async API:
 - **`pi_sdk::json`** — strings in, strings out, for hosts that would rather
   bridge one function than thirty. Failure is always a `Response::Error` value,
   never a panic across the boundary.
-- Every public type is owned, `Send + Sync + 'static` and serde-serializable,
-  with no lifetimes or generic parameters in public signatures. Errors are flat
-  enums with a stable `code()`.
+- Messages, tool declarations and session events use owned, serde-serializable
+  wire types. Host errors expose stable codes. Runtime handles and provider
+  callbacks stay in Rust.
 
 ## Crates
 
