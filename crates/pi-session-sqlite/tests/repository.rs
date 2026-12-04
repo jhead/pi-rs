@@ -188,7 +188,9 @@ async fn rejects_stored_session_metadata_that_is_not_a_json_object() {
         ("[]", "metadata must be an object"),
     ] {
         let fixture = Fixture::new();
-        fixture.create("session-1").await;
+        let session = fixture.create("session-1").await;
+        let metadata = session.get_metadata().await.unwrap();
+        fixture.create("healthy").await;
         fixture.inspect(|conn| {
             conn.execute(
                 "UPDATE sessions SET metadata = ? WHERE id = ?",
@@ -197,11 +199,12 @@ async fn rejects_stored_session_metadata_that_is_not_a_json_object() {
             .unwrap();
         });
 
-        let error = fixture
-            .repo
-            .list(&Default::default())
-            .await
-            .expect_err("list must fail");
+        let listed = fixture.repo.list(&Default::default()).await.unwrap();
+        assert_eq!(
+            listed.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["healthy"]
+        );
+        let error = fixture.repo.open(&metadata).await.err().unwrap();
         assert_eq!(error.code(), "storage");
         assert!(
             error.message().contains(expected),
@@ -219,6 +222,8 @@ async fn rejects_stored_session_names_that_are_not_json_strings() {
         let fixture = Fixture::new();
         let session = fixture.create("session-1").await;
         session.set_name(Some("valid name")).await.unwrap();
+        let metadata = session.get_metadata().await.unwrap();
+        fixture.create("healthy").await;
         fixture.inspect(|conn| {
             conn.execute(
                 "UPDATE facts SET value = ? WHERE session_id = ? AND kind = 'name'",
@@ -227,8 +232,13 @@ async fn rejects_stored_session_names_that_are_not_json_strings() {
             .unwrap();
         });
 
+        let listed = fixture.repo.list(&Default::default()).await.unwrap();
+        assert_eq!(
+            listed.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["healthy"]
+        );
         for error in [
-            fixture.repo.list(&Default::default()).await.err().unwrap(),
+            fixture.repo.open(&metadata).await.err().unwrap(),
             session.get_metadata().await.unwrap_err(),
         ] {
             assert_eq!(error.code(), "storage");

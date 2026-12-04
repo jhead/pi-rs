@@ -75,8 +75,8 @@ use crate::storage::session_stats::{
     add_usage_to_stats, create_stats, delete_stats, increment_message_count, read_stats,
 };
 use crate::storage::sessions::{
-    decode_session_metadata, delete_session_row, insert_session_row, read_session_row,
-    read_session_rows, session_exists, NewSessionRow, SessionRow,
+    decode_session_metadata, delete_session_row, insert_session_row, list_session_metadata,
+    read_session_row, session_exists, NewSessionRow, SessionRow,
 };
 use crate::storage::writer_leases::{
     acquire_writer_lease, delete_writer_lease, release_writer_lease, renew_writer_lease,
@@ -1178,10 +1178,11 @@ impl SessionRepo for SqliteSessionRepo {
         let lease_options = self.lease_options;
 
         if let Some(active) = Self::active_storage(&mut state, &id) {
-            // Still validate the lanes, exactly as upstream does on this path.
+            // Direct opens surface damage that best-effort discovery skips.
+            let display = path.clone();
             let session_id = id.clone();
             with_connection(&db, move |conn| {
-                require_session_row(conn, &session_id)?;
+                decode_session_metadata(&require_session_row(conn, &session_id)?, &display)?;
                 read_lanes(conn, &session_id).map(|_| ())
             })
             .await?;
@@ -1189,11 +1190,11 @@ impl SessionRepo for SqliteSessionRepo {
         }
 
         let session_id = id.clone();
+        let display = path.clone();
         let lease = with_connection(&db, move |conn| {
-            require_session_row(conn, &session_id)?;
             transaction(conn, |conn| {
                 let lease = claim_writer_lease(conn, &session_id, lease_options)?;
-                require_session_row(conn, &session_id)?;
+                decode_session_metadata(&require_session_row(conn, &session_id)?, &display)?;
                 read_lanes(conn, &session_id)?;
                 Ok(lease)
             })
@@ -1222,10 +1223,7 @@ impl SessionRepo for SqliteSessionRepo {
         let display = path.display().to_string();
         let cwd = options.cwd.clone();
         with_connection(&db, move |conn| {
-            read_session_rows(conn, cwd.as_deref())?
-                .iter()
-                .map(|row| decode_session_metadata(row, &display))
-                .collect()
+            list_session_metadata(conn, cwd.as_deref(), &display)
         })
         .await
     }

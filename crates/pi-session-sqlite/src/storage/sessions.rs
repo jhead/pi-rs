@@ -129,13 +129,32 @@ pub fn read_session_row(conn: &Connection, session_id: &str) -> SessionResult<Op
     query.get(conn, SessionRow::from_row)
 }
 
-pub fn read_session_rows(conn: &Connection, cwd: Option<&str>) -> SessionResult<Vec<SessionRow>> {
+fn list_query(cwd: Option<&str>) -> SqlQuery {
     let mut query = SqlQuery::raw(SESSION_SELECT);
     if let Some(cwd) = cwd {
         query.push("WHERE s.cwd = ").bind(cwd);
     }
     query.push("\n\t\tORDER BY s.created_at DESC");
-    query.all(conn, SessionRow::from_row)
+    query
+}
+
+pub fn read_session_rows(conn: &Connection, cwd: Option<&str>) -> SessionResult<Vec<SessionRow>> {
+    list_query(cwd).all(conn, SessionRow::from_row)
+}
+
+/// Discovery tolerates individual malformed metadata rows. Statement and connection failures
+/// still propagate; direct reads of a damaged session retain their original diagnostics.
+pub fn list_session_metadata(
+    conn: &Connection,
+    cwd: Option<&str>,
+    path: &str,
+) -> SessionResult<Vec<SessionMetadata>> {
+    let rows = list_query(cwd).all(conn, |row| {
+        Ok(SessionRow::from_row(row)
+            .ok()
+            .and_then(|row| decode_session_metadata(&row, path).ok()))
+    })?;
+    Ok(rows.into_iter().flatten().collect())
 }
 
 pub fn delete_session_row(conn: &Connection, session_id: &str) -> SessionResult<()> {
