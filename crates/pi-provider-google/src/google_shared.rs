@@ -48,7 +48,7 @@ fn is_valid_thought_signature(signature: Option<&str>) -> bool {
     let Some(signature) = signature else {
         return false;
     };
-    if signature.is_empty() || signature.len() % 4 != 0 {
+    if signature.is_empty() || !signature.len().is_multiple_of(4) {
         return false;
     }
     let body = signature.trim_end_matches('=');

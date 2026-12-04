@@ -106,7 +106,7 @@ pub fn sanitize_surrogate_escapes(json: &str) -> Cow<'_, str> {
             index += 1;
         }
         let run_len = index - run_start;
-        if run_len % 2 == 0 {
+        if run_len.is_multiple_of(2) {
             continue;
         }
         let escape_start = index - 1;
