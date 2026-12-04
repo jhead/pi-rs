@@ -22,7 +22,7 @@ pub fn detect_supported_image_mime_type(buffer: &[u8]) -> Option<&'static str> {
             None
         };
     }
-    if starts_with_ascii(buffer, 0, "GIF") {
+    if buffer.starts_with(b"GIF87a") || buffer.starts_with(b"GIF89a") {
         return Some("image/gif");
     }
     if starts_with_ascii(buffer, 0, "RIFF") && starts_with_ascii(buffer, 8, "WEBP") {
@@ -160,6 +160,16 @@ mod tests {
         bytes[28..30].copy_from_slice(&24u16.to_le_bytes());
         bytes[34..38].copy_from_slice(&4u32.to_le_bytes());
         bytes
+    }
+
+    #[test]
+    fn only_gif_version_signatures_identify_gif_images() {
+        for data in [b"GIF" as &[u8], b"GIF format notes", b"GIF89"] {
+            assert_eq!(detect_supported_image_mime_type(data), None);
+        }
+        for data in [b"GIF87a", b"GIF89a"] {
+            assert_eq!(detect_supported_image_mime_type(data), Some("image/gif"));
+        }
     }
 
     #[test]
