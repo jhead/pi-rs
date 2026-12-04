@@ -316,6 +316,30 @@ async fn auth_errors_are_encoded_in_the_stream() {
         .contains("invalid x-api-key"));
 }
 
+#[tokio::test]
+async fn rejected_http_responses_reach_the_host_callback() {
+    use std::sync::{Arc, Mutex};
+    let server = status_server(403, r#"{"error":{"message":"invalid key"}}"#).await;
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let mut options = options_with_key();
+    let seen = captured.clone();
+    options.request.on_response = Some(Arc::new(move |response, _| {
+        seen.lock().unwrap().push(response.clone());
+    }));
+    let stream = api()
+        .stream(&model(&server.uri()), &user_context("hi"), &options)
+        .await
+        .unwrap();
+    assert_eq!(
+        terminal(&drain(stream).await).stop_reason,
+        StopReason::Error
+    );
+    let responses = captured.lock().unwrap();
+    assert_eq!(responses.len(), 1);
+    assert_eq!(responses[0].status, 403);
+    assert_eq!(responses[0].headers["content-type"], "application/json");
+}
+
 /// A missing credential is an in-stream `Error` event from **both** entry
 /// points.
 ///

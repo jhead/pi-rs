@@ -249,7 +249,8 @@ impl HttpClient {
         })
     }
 
-    async fn post_sse_reporting(&self, req: JsonRequest) -> Result<SseResponse, AttemptFailure> {
+    /// Open an SSE stream, retaining response headers on failed HTTP attempts.
+    pub async fn post_sse_reporting(&self, req: JsonRequest) -> Result<SseResponse, AttemptFailure> {
         let response = self.send(&req).await.map_err(AttemptFailure::new)?;
         let status = response.status().as_u16();
         let headers = collect_headers(response.headers());

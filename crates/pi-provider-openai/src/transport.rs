@@ -6,10 +6,10 @@
 use std::collections::BTreeMap;
 
 use futures_util::StreamExt;
-use pi_core::options::{AbortSignal, ProviderHeaders, ProviderResponse, RequestOptions};
+use pi_core::options::{AbortSignal, ProviderHeaders, RequestOptions};
 use pi_core::{AiError, Model};
 use pi_http::client::{JsonRequest, OwnedHeaders};
-use pi_http::{merge_headers, retry_with_backoff, HttpClient, RetryPolicy, SseEvent, SseResponse};
+use pi_http::{merge_headers, HttpClient, RetryPolicy, SseEvent, SseResponse};
 use serde_json::Value;
 
 /// Case-insensitive check for a non-blank header value.
@@ -107,24 +107,15 @@ pub async fn post_sse_with_retry(
     options: &RequestOptions,
 ) -> Result<SseResponse, AiError> {
     let policy = retry_policy(options);
-    let signal = options.signal.clone();
-    let response = retry_with_backoff(&policy, signal.as_ref(), |_attempt| {
-        let request = request.clone();
-        async move { http.post_sse(request).await }
-    })
+    pi_provider_common::transport::open_sse(
+        http,
+        request,
+        &policy,
+        model,
+        options.on_response.as_ref(),
+    )
     .await
-    .map_err(AiError::from)?;
-
-    if let Some(on_response) = &options.on_response {
-        on_response(
-            &ProviderResponse {
-                status: response.status,
-                headers: response.headers.clone(),
-            },
-            model,
-        );
-    }
-    Ok(response)
+    .map_err(AiError::from)
 }
 
 /// Apply the `onPayload` hook, which may replace the body wholesale.

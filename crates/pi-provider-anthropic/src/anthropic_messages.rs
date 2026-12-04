@@ -23,12 +23,12 @@ use pi_core::event::{
 };
 use pi_core::message::{AssistantMessage, StopReason};
 use pi_core::model::{Model, ThinkingLevel};
-use pi_core::options::{ProviderHeaders, ProviderResponse, SimpleStreamOptions, StreamOptions};
+use pi_core::options::{ProviderHeaders, SimpleStreamOptions, StreamOptions};
 use pi_core::tool::Context;
 use pi_core::{AiError, DoneReason, ErrorReason};
 
 use pi_http::client::{JsonRequest, SseResponse};
-use pi_http::{retry_with_backoff, HttpClient, RetryPolicy};
+use pi_http::{HttpClient, RetryPolicy};
 
 use crate::options::{AnthropicEffort, AnthropicOptions};
 use crate::request::{
@@ -353,23 +353,15 @@ async fn execute(
         max_server_delay_ms: options.request.max_retry_delay_ms.unwrap_or(60_000),
         ..Default::default()
     };
-    let signal = options.request.signal.clone();
-    let response: SseResponse = retry_with_backoff(&policy, signal.as_ref(), |_| {
-        let request = request.clone();
-        async move { http.post_sse(request).await }
-    })
+    let response: SseResponse = pi_provider_common::transport::open_sse(
+        http,
+        request,
+        &policy,
+        model,
+        options.request.on_response.as_ref(),
+    )
     .await
     .map_err(|err| AiError::from(err).message())?;
-
-    if let Some(on_response) = &options.request.on_response {
-        on_response(
-            &ProviderResponse {
-                status: response.status,
-                headers: response.headers.clone().into_iter().collect(),
-            },
-            model,
-        );
-    }
 
     sink.send(AssistantMessageEvent::Start {
         partial: state.output.clone(),
