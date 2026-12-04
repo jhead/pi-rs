@@ -8,14 +8,9 @@
 //! ## Chunking
 //!
 //! A provider's chunk boundaries are arbitrary. They land mid-line, mid-CRLF,
-//! and mid-UTF-8-sequence, so the parser buffers **bytes** and decodes only up
-//! to the last complete UTF-8 sequence. Decoding each chunk independently —
-//! the obvious implementation — turns any multi-byte character split across a
-//! boundary into U+FFFD, silently corrupting text deltas and tool arguments.
-//!
-//! Line terminators are `\r\n`, `\n` *and* a lone `\r`, per spec. A trailing
-//! `\r` at the end of the buffer is held back rather than dispatched, because
-//! the next chunk may begin with the `\n` that completes it.
+//! and mid-UTF-8-sequence. Buffer the unfinished line as bytes so each line is
+//! decoded once. CR terminates a line immediately, even at a chunk boundary.
+//! A following LF completes the same terminator.
 
 use bytes::Bytes;
 use futures_core::Stream;
@@ -55,14 +50,8 @@ impl SseEvent {
 /// Incremental SSE parser. Feed it bytes, drain events.
 #[derive(Debug, Default)]
 pub struct SseParser {
-    /// Undecoded bytes: a partial UTF-8 sequence, or a trailing lone `\r`.
-    bytes: Vec<u8>,
-    /// Decoded text not yet split into a complete line.
-    buffer: String,
-    /// Byte offset in `buffer` already known to hold no line terminator.
-    /// Without this, a large event delivered in many small chunks re-scans the
-    /// whole buffer per chunk, which is quadratic in the event size.
-    scanned: usize,
+    line: Vec<u8>,
+    skip_leading_lf: bool,
     event: String,
     data: Vec<String>,
     id: Option<String>,
@@ -87,93 +76,47 @@ impl SseParser {
     ///
     /// Safe to call with arbitrary splits, including one byte at a time.
     pub fn push_bytes(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
-        self.bytes.extend_from_slice(chunk);
-        self.decode_ready();
-        self.drain_lines(false)
+        let mut events = Vec::new();
+        let mut start = 0;
+        for (pos, &byte) in chunk.iter().enumerate() {
+            if std::mem::take(&mut self.skip_leading_lf) && byte == b'\n' {
+                start = pos + 1;
+                continue;
+            }
+            if byte == b'\r' || byte == b'\n' {
+                self.line.extend_from_slice(&chunk[start..pos]);
+                if let Some(event) = self.finish_line() {
+                    events.push(event);
+                }
+                self.skip_leading_lf = byte == b'\r';
+                start = pos + 1;
+            }
+        }
+        self.line.extend_from_slice(&chunk[start..]);
+        events
     }
 
-    /// Flush a trailing event when the transport closes without a blank line.
-    ///
-    /// Providers do end a stream on the last `data:` line, so the pending event
-    /// is dispatched rather than discarded. At most one event can be pending,
-    /// because [`push_bytes`](Self::push_bytes) has already drained every
-    /// complete line.
+    /// Dispatch a final event even when the last line lacks a terminator.
     pub fn finish(&mut self) -> Option<SseEvent> {
-        // Any bytes still buffered are an incomplete UTF-8 sequence or a lone
-        // `\r`; decode lossily so a truncated character does not eat the line.
-        if !self.bytes.is_empty() {
-            let rest = std::mem::take(&mut self.bytes);
-            self.buffer.push_str(&String::from_utf8_lossy(&rest));
+        self.skip_leading_lf = false;
+        if !self.line.is_empty() {
+            self.finish_line();
         }
-        let mut last = None;
-        for event in self.drain_lines(true) {
-            last = Some(event);
-        }
-        last.or_else(|| self.take_event())
+        self.take_event()
     }
 
-    /// Move every complete UTF-8 sequence from `bytes` into `buffer`.
-    fn decode_ready(&mut self) {
-        if self.bytes.is_empty() {
-            return;
-        }
-        let complete = complete_utf8_len(&self.bytes);
-        if complete == 0 {
-            return;
-        }
-        let (head, tail) = self.bytes.split_at(complete);
-        // `complete` is chosen so this is always valid.
-        let text = String::from_utf8_lossy(head).into_owned();
-        self.bytes = tail.to_vec();
-        self.buffer.push_str(&text);
-
-        if !self.bom_checked {
-            self.bom_checked = true;
-            if let Some(stripped) = self.buffer.strip_prefix('\u{feff}') {
-                self.buffer = stripped.to_string();
-            }
-        }
-    }
-
-    /// Split `buffer` into lines and feed them through. When `final_chunk` is
-    /// false, a trailing `\r` is held back in case `\n` follows.
-    fn drain_lines(&mut self, final_chunk: bool) -> Vec<SseEvent> {
-        let mut out = Vec::new();
-        loop {
-            let from = self.scanned.min(self.buffer.len());
-            let Some(position) = self.buffer[from..].find(['\n', '\r']).map(|p| p + from) else {
-                break;
-            };
-            let is_cr = self.buffer.as_bytes()[position] == b'\r';
-            let after_cr = position + 1;
-            if is_cr && !final_chunk && after_cr == self.buffer.len() {
-                // Could be the first half of a CRLF; wait for more bytes.
-                self.scanned = position;
-                return out;
-            }
-            let terminator_len = if is_cr && self.buffer.as_bytes().get(after_cr) == Some(&b'\n') {
-                2
-            } else {
-                1
-            };
-            let line: String = self.buffer[..position].to_string();
-            self.buffer.drain(..position + terminator_len);
-            self.scanned = 0;
-            if let Some(event) = self.push_line(&line) {
-                out.push(event);
-            }
-        }
-        self.scanned = self.buffer.len();
-        if final_chunk && !self.buffer.is_empty() {
-            self.scanned = 0;
-            // A final line with no terminator: providers do truncate here, and
-            // dropping it would discard the last delta.
-            let line = std::mem::take(&mut self.buffer);
-            if let Some(event) = self.push_line(&line) {
-                out.push(event);
-            }
-        }
-        out
+    fn finish_line(&mut self) -> Option<SseEvent> {
+        let mut bytes = std::mem::take(&mut self.line);
+        let text = String::from_utf8_lossy(&bytes);
+        let line = if std::mem::replace(&mut self.bom_checked, true) {
+            text.as_ref()
+        } else {
+            text.strip_prefix('\u{feff}').unwrap_or(&text)
+        };
+        let event = self.push_line(line);
+        bytes.clear();
+        self.line = bytes;
+        event
     }
 
     fn push_line(&mut self, line: &str) -> Option<SseEvent> {
@@ -214,18 +157,6 @@ impl SseParser {
             retry_ms: self.retry_ms,
             raw: std::mem::take(&mut self.raw).join("\n"),
         })
-    }
-}
-
-/// Length of the longest prefix of `bytes` that is complete, valid UTF-8.
-///
-/// Returns the full length when the bytes are valid, and otherwise the offset
-/// of the error — except when the error is a *truncated* final sequence, where
-/// the valid prefix ends just before it.
-fn complete_utf8_len(bytes: &[u8]) -> usize {
-    match std::str::from_utf8(bytes) {
-        Ok(_) => bytes.len(),
-        Err(err) => err.valid_up_to(),
     }
 }
 
@@ -399,18 +330,18 @@ mod tests {
     #[test]
     fn a_lone_cr_terminates_a_line() {
         let mut p = SseParser::new();
-        // The trailing CR is held back in case a LF follows, so nothing is
-        // dispatched until the next chunk resolves it.
-        assert!(p.push("data: a\r\r").is_empty());
-        let events = p.push("data: b\n\n");
-        assert_eq!(events.len(), 2);
-        assert_eq!(events[0].data, "a");
-        assert_eq!(events[1].data, "b");
+        assert_eq!(p.push("data: a\r\r")[0].data, "a");
+        assert!(p.push("").is_empty());
+        assert_eq!(p.push("\ndata: b\n\n")[0].data, "b");
+        assert!(p.finish().is_none());
+    }
 
-        // At end of stream there is nothing more to wait for.
-        let mut p = SseParser::new();
-        assert!(p.push("data: a\r\r").is_empty());
-        assert_eq!(p.finish().map(|e| e.data), Some("a".to_string()));
+    #[test]
+    fn invalid_utf8_does_not_delay_later_events() {
+        let mut parser = SseParser::new();
+        let events = parser.push_bytes(b"data: a\xffb\n\ndata: ok\n\n");
+        assert_eq!(events[0].data, "a\u{fffd}b");
+        assert_eq!(events[1].data, "ok");
     }
 
     #[test]
@@ -418,7 +349,7 @@ mod tests {
         let mut p = SseParser::new();
         assert!(
             p.push("data: a\r").is_empty(),
-            "a trailing CR must be held back"
+            "one line ending does not dispatch an event"
         );
         let events = p.push("\ndata: b\n\n");
         assert_eq!(events.len(), 1);
