@@ -1,7 +1,5 @@
 # Upstream comparison and port status
 
-The extraction commit reproduces all 407 tracked files from the [original Rust
-workspace](https://github.com/jhead/form/tree/675acde2d8021ae35ff6d20fec9091c02ae6e61e/pi-rs).
 The original TypeScript SDK sources match `d3ab2af96` (0.84.2-era main).
 The December 4, 2026 review covers the next 5,248 upstream commits through
 `41ceb4da7` (1.8.0-era main). [Upstream comparison](https://github.com/earendil-works/pi/compare/d3ab2af969d64997338253c9151190aa1bc33580...41ceb4da736e18d7df8b5c0eef7479a23b2cd629)

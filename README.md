@@ -6,7 +6,6 @@ Embed the Pi agent loop, streaming model providers, tools and session storage
 in a Rust application or a Swift host. The workspace contains 18 library crates.
 Start with `pi-sdk` for the assembled runtime.
 
-Originally extracted from [jhead/form](https://github.com/jhead/form/tree/675acde2d8021ae35ff6d20fec9091c02ae6e61e/pi-rs).
 The [upstream comparison and port status](TODO.md) track which changes from Pi
 1.8.0-era main apply to this SDK and which session formats it supports.
 
