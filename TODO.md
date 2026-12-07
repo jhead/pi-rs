@@ -4,6 +4,14 @@ The original TypeScript SDK sources match `d3ab2af96` (0.84.2-era main).
 The December 4, 2026 review covers the next 5,248 upstream commits through
 `41ceb4da7` (1.8.0-era main). [Upstream comparison](https://github.com/earendil-works/pi/compare/d3ab2af969d64997338253c9151190aa1bc33580...41ceb4da736e18d7df8b5c0eef7479a23b2cd629)
 
+The latest review covers the next 246 commits through
+`00ba0b04dd87c8b7b7db5b7c0434d327ff8f9c88`. The only change in `packages/ai`
+updates a live OpenRouter context-overflow test to use
+`mistralai/mistral-large-2512`. The Rust catalog already includes that model,
+and the existing offline tests cover OpenRouter and Mistral overflow responses.
+The rest of the range covers Chord, applications, and preview release tooling.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/41ceb4da736e18d7df8b5c0eef7479a23b2cd629...00ba0b04dd87c8b7b7db5b7c0434d327ff8f9c88)
+
 ## Changes in the standalone SDK
 
 | Area | Updates |
