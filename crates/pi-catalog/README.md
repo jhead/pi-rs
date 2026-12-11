@@ -7,10 +7,10 @@ Port of `packages/ai/src/{models,models-store,model-catalog}.ts` and
 
 | | |
 |---|---|
-| Embedded models | **1,666** across **42** provider shards |
+| Embedded models | **1,694** across **42** chat provider shards |
 | Built-in providers | **42** with chat models |
 | Data schema version | 6 |
-| Catalog revision | `sha256-b7931392251e02041c4bfcdd20ef30147a123104a3ec553a446a13f1b0c125a2` |
+| Catalog revision | `sha256-79a8c29459e169c788a72c2db76bd3b5d4666438664679cf19fa35e3d68ae3b6` |
 
 ## What this crate does
 
@@ -62,15 +62,17 @@ revision=$(node -p 'require("./.upstream/nix/model-catalog.json").revision')
 catalog=$(mktemp)
 curl -fsSL "https://pi.dev/api/models/revisions/$revision?types=chat,image,classifier" -o "$catalog"
 echo "${revision#sha256-}  $catalog" | shasum -a 256 -c - &&
-  node .upstream/packages/ai/scripts/hydrate-model-catalog.ts "$catalog" &&
-  cp .upstream/packages/ai/src/providers/data/*.json crates/pi-catalog/data/ &&
-  cp .upstream/packages/ai/src/providers/data/.manifest.json crates/pi-catalog/data/manifest.json
-cargo test -p pi-catalog
+  node .upstream/packages/ai/scripts/hydrate-model-catalog.ts "$catalog"
 ```
 
-The checked-in JSON files are the upstream shards. The registry exposes their
-chat entries. Hydration uses the Unix epoch for the manifest timestamp because
-the published artifact has no generation timestamp.
+Copy the hydrated shards for the providers already present in
+`crates/pi-catalog/data/`. When upstream ships additional providers, use its
+`groupProviderModelData` and `createModelDataManifest` helpers from
+`packages/ai/scripts/model-data.ts` to build the manifest over the vendored
+shards. For 1.9.1, the upstream Google AI Ultra shard stays out of this set
+until its adapter is supported. Run `cargo test -p pi-catalog` after copying.
+The registry exposes chat entries. Hydration uses the Unix epoch for the
+manifest timestamp because the published artifact has no generation timestamp.
 
 Notes:
 
