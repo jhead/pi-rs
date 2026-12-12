@@ -12,7 +12,9 @@ use async_trait::async_trait;
 use pi_core::content::{AssistantContent, TextContent, ThinkingContent};
 use pi_core::event::{AssistantMessageEventSink, DoneReason, ErrorReason};
 use pi_core::message::{Message, UserContent};
-use pi_core::model::{MaxTokensField, SessionAffinityFormat, ThinkingFormat, ThinkingLevel};
+use pi_core::model::{
+    MaxTokensField, SessionAffinityFormat, ThinkingFormat, ThinkingLevel, ThinkingTokenBudgetField,
+};
 use pi_core::options::{ProviderHeaders, SimpleStreamOptions, StreamOptions};
 use pi_core::{
     AiError, ApiClient, AssistantMessage, AssistantMessageEvent, AssistantMessageEventStream,
@@ -1103,20 +1105,24 @@ pub fn build_completions_body(
 
     apply_thinking_params(&mut params, model, compat, reasoning_effort);
 
-    // vLLM caps reasoning with a top-level thinking_token_budget, independent of
-    // thinkingFormat: one server can host zai, qwen and chat-template models.
-    // Reasoning and the answer share max_tokens there, so an uncapped reasoning
-    // phase can eat the whole response and leave no answer and no tool call.
-    if compat.supports_thinking_token_budget && model.reasoning {
-        if let Some(effort) = reasoning_effort {
-            let level = clamp_reasoning(Some(effort)).unwrap_or(ThinkingLevel::Medium);
-            let budgets = thinking_budgets_from(options);
-            let ceiling = options.max_tokens.unwrap_or(model.max_tokens);
-            let budget = thinking_budget_for(level, budgets.as_ref())
-                .min(ceiling.saturating_sub(MIN_ANSWER_TOKENS));
-            if budget > 0 {
-                params.insert("thinking_token_budget".into(), json!(budget));
-            }
+    // Reasoning and the answer share max_tokens on these endpoints.
+    let budget_field = model
+        .compat
+        .as_ref()
+        .and_then(|compat| compat.thinking_token_budget_field)
+        .or(compat
+            .supports_thinking_token_budget
+            .then_some(ThinkingTokenBudgetField::ThinkingTokenBudget));
+    if let (Some(field), Some(effort)) =
+        (budget_field.filter(|_| model.reasoning), reasoning_effort)
+    {
+        let level = clamp_reasoning(Some(effort)).unwrap_or(ThinkingLevel::Medium);
+        let budgets = thinking_budgets_from(options);
+        let ceiling = options.max_tokens.unwrap_or(model.max_tokens);
+        let budget = thinking_budget_for(level, budgets.as_ref())
+            .min(ceiling.saturating_sub(MIN_ANSWER_TOKENS));
+        if budget > 0 {
+            params.insert(field.as_str().into(), json!(budget));
         }
     }
 

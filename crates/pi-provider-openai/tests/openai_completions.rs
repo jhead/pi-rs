@@ -887,6 +887,35 @@ fn thinking_token_budget_reserves_room_for_the_answer() {
     assert!(body.get("thinking_token_budget").is_none());
 }
 
+#[test]
+fn qwen_toggle_only_models_use_their_configured_budget_field() {
+    let mut model = reasoning_model(
+        "qwen-token-plan",
+        "https://example.test/v1",
+        Some(ThinkingFormat::Qwen),
+    );
+    model.max_tokens = 16384;
+    model.compat = Some(
+        serde_json::from_value(json!({
+            "thinkingFormat": "qwen",
+            "supportsReasoningEffort": false,
+            "supportsThinkingTokenBudget": true,
+            "thinkingTokenBudgetField": "thinking_budget"
+        }))
+        .unwrap(),
+    );
+    let context = Context::default();
+    let body = build_body_for(&model, &context, &with_effort("medium")).unwrap();
+    assert_eq!(body["enable_thinking"], true);
+    assert_eq!(body["thinking_budget"], 8192);
+    assert!(body.get("reasoning_effort").is_none());
+    assert!(body.get("thinking_token_budget").is_none());
+
+    let body = build_body_for(&model, &context, &Default::default()).unwrap();
+    assert_eq!(body["enable_thinking"], false);
+    assert!(body.get("thinking_budget").is_none());
+}
+
 // ---------------------------------------------------------------------------
 // Tools
 // ---------------------------------------------------------------------------

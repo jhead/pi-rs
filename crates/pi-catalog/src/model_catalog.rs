@@ -7,6 +7,7 @@
 use std::sync::OnceLock;
 
 use indexmap::IndexMap;
+use pi_core::model::{ModelThinkingLevel, ThinkingTokenBudgetField};
 use pi_core::Model;
 use serde::Deserialize;
 
@@ -119,6 +120,44 @@ enum CatalogEntry {
     Other,
 }
 
+// The 1.10.0 catalog pin predates the Qwen Token Plan fixes in upstream #13023.
+fn apply_qwen_token_plan_thinking(model: &mut Model) {
+    if !model.provider.starts_with("qwen-token-plan") || !model.reasoning {
+        return;
+    }
+
+    match model.id.as_str() {
+        "qwen3.8-flash"
+        | "qwen3.8-max"
+        | "kimi-k3.1-pro"
+        | "deepseek-v4-flash-0731"
+        | "deepseek-v4-pro"
+        | "deepseek-v4-pro-0813"
+        | "deepseek-v4.1-flash"
+        | "deepseek-v4.1-flash-1017" => {
+            if let Some(levels) = model
+                .thinking_level_map
+                .as_mut()
+                .filter(|levels| levels.get(&ModelThinkingLevel::Off) == Some(&None))
+            {
+                levels.remove(&ModelThinkingLevel::Off);
+            }
+        }
+        "qwen3.6-flash" | "qwen3.6-plus" | "qwen3.7-max" | "qwen3.7-plus" => {
+            if let Some(compat) = model
+                .compat
+                .as_mut()
+                .filter(|compat| compat.supports_reasoning_effort == Some(false))
+            {
+                compat
+                    .thinking_token_budget_field
+                    .get_or_insert(ThinkingTokenBudgetField::ThinkingBudget);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn load() -> Catalog {
     let mut by_provider = IndexMap::with_capacity(PROVIDER_DATA.len());
     for (provider, json) in PROVIDER_DATA {
@@ -130,7 +169,10 @@ fn load() -> Catalog {
             .into_values()
             .flat_map(IndexMap::into_values)
             .filter_map(|entry| match entry {
-                CatalogEntry::Chat(model) => Some(*model),
+                CatalogEntry::Chat(mut model) => {
+                    apply_qwen_token_plan_thinking(&mut model);
+                    Some(*model)
+                }
                 CatalogEntry::Other => None,
             })
             .collect();

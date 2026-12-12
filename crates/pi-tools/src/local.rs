@@ -161,10 +161,46 @@ impl LocalFileSystem {
     }
 }
 
+fn windows_path_comparison_key(path: &str) -> String {
+    let path = path.replace('/', "\\").to_lowercase();
+    if let Some(share) = path.strip_prefix(r"\\?\unc\") {
+        return format!(r"\\{share}");
+    }
+    // Canonicalization adds the verbatim prefix to paths that already exist.
+    if let Some(drive_path) = path
+        .strip_prefix(r"\\?\")
+        .filter(|path| path.as_bytes().get(1) == Some(&b':'))
+    {
+        return drive_path.to_owned();
+    }
+    path
+}
+
+#[test]
+fn windows_mutation_keys_match_canonical_and_absolute_spellings() {
+    for (absolute, canonical) in [
+        (r"C:/Work/new.txt", r"\\?\c:\WORK\NEW.TXT"),
+        (r"\\server\Share\a.txt", r"\\?\UNC\SERVER\share\A.TXT"),
+    ] {
+        assert_eq!(
+            windows_path_comparison_key(absolute),
+            windows_path_comparison_key(canonical)
+        );
+    }
+}
+
 #[async_trait]
 impl FileSystem for LocalFileSystem {
     fn cwd(&self) -> &str {
         &self.cwd
+    }
+
+    fn path_comparison_key(&self, path: String) -> String {
+        if cfg!(windows) {
+            windows_path_comparison_key(&path)
+        } else {
+            path
+        }
     }
 
     async fn absolute_path(&self, path: &str, abort: Option<AbortSignal>) -> FileResult<String> {
@@ -846,6 +882,10 @@ impl LocalExecutionEnv {
 impl FileSystem for LocalExecutionEnv {
     fn cwd(&self) -> &str {
         self.fs.cwd()
+    }
+
+    fn path_comparison_key(&self, path: String) -> String {
+        self.fs.path_comparison_key(path)
     }
 
     async fn absolute_path(&self, path: &str, abort: Option<AbortSignal>) -> FileResult<String> {

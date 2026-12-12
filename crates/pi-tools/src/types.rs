@@ -127,6 +127,11 @@ pub trait FileSystem: Send + Sync + 'static {
     /// Current working directory used to resolve relative paths.
     fn cwd(&self) -> &str;
 
+    /// Normalize an absolute or canonical path for comparisons in this filesystem's namespace.
+    fn path_comparison_key(&self, path: String) -> String {
+        path
+    }
+
     /// Absolutize without requiring the path to exist and without resolving symlinks.
     async fn absolute_path(&self, path: &str, abort: Option<AbortSignal>) -> FileResult<String>;
 

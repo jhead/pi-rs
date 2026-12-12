@@ -275,6 +275,8 @@ pub struct ModelCompat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_thinking_token_budget: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_token_budget_field: Option<ThinkingTokenBudgetField>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_control_format: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_session_affinity_headers: Option<bool>,
@@ -349,6 +351,25 @@ pub struct ModelCompat {
 pub enum MaxTokensField {
     MaxCompletionTokens,
     MaxTokens,
+}
+
+/// Top-level request field for a provider's reasoning budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThinkingTokenBudgetField {
+    ThinkingTokenBudget,
+    ThinkingBudget,
+    ThinkingBudgetTokens,
+}
+
+impl ThinkingTokenBudgetField {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ThinkingTokenBudget => "thinking_token_budget",
+            Self::ThinkingBudget => "thinking_budget",
+            Self::ThinkingBudgetTokens => "thinking_budget_tokens",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

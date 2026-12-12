@@ -31,12 +31,12 @@ static QUEUES: Lazy<Mutex<HashMap<QueueKey, Weak<tokio::sync::Mutex<()>>>>> =
 async fn mutation_queue_key(env: &ExecutionEnvRef, path: &str) -> ToolResultOf<String> {
     let absolute = env.absolute_path(path, None).await?;
     match env.canonical_path(&absolute, None).await {
-        Ok(canonical) => Ok(canonical),
+        Ok(canonical) => Ok(env.path_comparison_key(canonical)),
         Err(error)
             if error.code == FileErrorCode::NotFound
                 || error.code == FileErrorCode::NotSupported =>
         {
-            Ok(absolute)
+            Ok(env.path_comparison_key(absolute))
         }
         Err(error) => Err(ToolError::File(error)),
     }
