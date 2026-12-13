@@ -10,20 +10,14 @@ use crate::types::ExecutionEnv;
 
 const NARROW_NO_BREAK_SPACE: char = '\u{202F}';
 
-/// Fold the exotic spaces models like to emit, and drop a leading `@` (the
-/// mention prefix used by the CLI's file autocomplete).
+/// Fold Unicode space variants while preserving literal filename characters.
 pub fn normalize_tool_path(path: &str) -> String {
-    let normalized: String = path
-        .chars()
+    path.chars()
         .map(|c| match c {
             '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}' => ' ',
             other => other,
         })
-        .collect();
-    normalized
-        .strip_prefix('@')
-        .map(str::to_string)
-        .unwrap_or(normalized)
+        .collect()
 }
 
 /// Resolve a model-supplied path to an absolute path. The path need not exist.
@@ -102,8 +96,12 @@ mod tests {
     use crate::memory::MemoryExecutionEnv;
 
     #[test]
-    fn strips_a_leading_mention_prefix() {
-        assert_eq!(normalize_tool_path("@src/main.rs"), "src/main.rs");
+    fn preserves_a_leading_at_character_in_a_path() {
+        assert_eq!(
+            normalize_tool_path("@types/global.d.ts"),
+            "@types/global.d.ts"
+        );
+        assert_eq!(normalize_tool_path("@~draft.md"), "@~draft.md");
         assert_eq!(normalize_tool_path("src/main.rs"), "src/main.rs");
     }
 
@@ -129,10 +127,10 @@ mod tests {
     #[tokio::test]
     async fn resolves_relative_paths_against_the_cwd() {
         let env = Arc::new(MemoryExecutionEnv::new("/work"));
-        let resolved = resolve_tool_path(env.as_ref(), "@sub/file.txt", None)
+        let resolved = resolve_tool_path(env.as_ref(), "@types/global.d.ts", None)
             .await
             .unwrap();
-        assert_eq!(resolved, "/work/sub/file.txt");
+        assert_eq!(resolved, "/work/@types/global.d.ts");
     }
 
     #[tokio::test]

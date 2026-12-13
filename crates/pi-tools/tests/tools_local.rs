@@ -97,10 +97,11 @@ async fn bash_runs_in_the_environment_cwd() {
 #[tokio::test]
 async fn write_read_and_edit_round_trip_on_disk() {
     let (_dir, env, context) = temp_context();
+    let path = "@types/nested/file.txt";
 
     WriteTool::new()
         .execute(
-            json!({ "path": "nested/dir/file.txt", "content": "alpha\nbeta\n" }),
+            json!({ "path": path, "content": "alpha\nbeta\n" }),
             &context,
             None,
         )
@@ -108,7 +109,7 @@ async fn write_read_and_edit_round_trip_on_disk() {
         .unwrap();
 
     let read = ReadTool::new()
-        .execute(json!({ "path": "nested/dir/file.txt" }), &context, None)
+        .execute(json!({ "path": path }), &context, None)
         .await
         .unwrap();
     assert_eq!(read.text_output(), "alpha\nbeta\n");
@@ -116,7 +117,7 @@ async fn write_read_and_edit_round_trip_on_disk() {
     let edited = EditTool::new()
         .execute(
             json!({
-                "path": "nested/dir/file.txt",
+                "path": path,
                 "edits": [{ "oldText": "alpha", "newText": "ALPHA" }]
             }),
             &context,
@@ -129,9 +130,7 @@ async fn write_read_and_edit_round_trip_on_disk() {
     assert!(details.patch.contains("+ALPHA"));
 
     assert_eq!(
-        env.read_text_file("nested/dir/file.txt", None)
-            .await
-            .unwrap(),
+        env.read_text_file(path, None).await.unwrap(),
         "ALPHA\nbeta\n"
     );
 }
