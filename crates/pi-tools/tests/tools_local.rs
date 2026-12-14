@@ -97,7 +97,7 @@ async fn bash_runs_in_the_environment_cwd() {
 #[tokio::test]
 async fn write_read_and_edit_round_trip_on_disk() {
     let (_dir, env, context) = temp_context();
-    let path = "@types/nested/file.txt";
+    let path = "@types/nested/a\u{00a0}b.txt";
 
     WriteTool::new()
         .execute(

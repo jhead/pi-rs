@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{ToolError, ToolResultOf};
-use crate::path_utils::resolve_tool_path;
+use crate::path_utils::resolve_read_tool_path;
 use crate::search::{candidate_files, looks_binary, relativize_result_path};
 use crate::tool::{check_tool_abort, parse_args, AgentTool, ToolContext, ToolResult};
 use crate::truncate::{
@@ -103,7 +103,7 @@ first). Long lines are truncated to {GREP_MAX_LINE_LENGTH} chars.",
 
         let search_dir = input.path.clone().unwrap_or_else(|| ".".to_string());
         let search_path =
-            resolve_tool_path(context.env.as_ref(), &search_dir, abort.clone()).await?;
+            resolve_read_tool_path(context.env.as_ref(), &search_dir, abort.clone()).await?;
         if !context.env.exists(&search_path, abort.clone()).await? {
             return Err(ToolError::failed(format!("Path not found: {search_path}")));
         }

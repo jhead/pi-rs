@@ -14,9 +14,11 @@ use crate::interaction::LoginContext;
 use crate::oauth::callback_server::{CallbackPage, LoopbackCallback};
 use crate::oauth::device_code::{poll_device_code_flow, DeviceCodePollOptions, PollResult};
 use crate::oauth::pkce::generate_pkce;
-use crate::oauth::shared::expires_at;
+use crate::oauth::shared::{await_redirect, expires_at, RedirectOutcome};
 use crate::provider_auth::OAuthFlow;
-use crate::types::{AuthEvent, DeviceCode, ModelAuth, OAuthCredential, SelectOption, SelectPrompt};
+use crate::types::{
+    AuthEvent, DeviceCode, ModelAuth, OAuthCredential, SelectOption, SelectPrompt, TextPrompt,
+};
 
 const CALLBACK_HOST: &str = "127.0.0.1";
 const CALLBACK_PORT: u16 = 1456;
@@ -73,6 +75,28 @@ impl RadiusOAuth {
         &self.gateway
     }
 
+    fn gateway_origin(&self) -> Result<String, AuthError> {
+        url::Url::parse(&self.gateway)
+            .map(|url| url.origin().ascii_serialization())
+            .map_err(|_| AuthError::oauth("Invalid Radius gateway URL"))
+    }
+
+    fn credential_is_bound_to_gateway(
+        &self,
+        credential: &OAuthCredential,
+    ) -> Result<bool, AuthError> {
+        let Some(issuer) = credential.extra.get("gateway") else {
+            // Credentials issued before gateway binding are upgraded on refresh.
+            return Ok(false);
+        };
+        if issuer.as_str() != Some(self.gateway_origin()?.as_str()) {
+            return Err(AuthError::oauth(
+                "This Radius sign-in belongs to a different gateway. Sign in to Radius again.",
+            ));
+        }
+        Ok(true)
+    }
+
     async fn discover_authorization_endpoint(
         &self,
         signal: &AbortSignal,
@@ -98,6 +122,10 @@ impl RadiusOAuth {
         fields: &[(&str, &str)],
         signal: &AbortSignal,
     ) -> Result<OAuthCredential, OAuthResponseError> {
+        let origin = self.gateway_origin().map_err(|error| OAuthResponseError {
+            oauth_error: None,
+            message: error.message(),
+        })?;
         let url = format!("{}/v1/oauth/token", self.gateway);
         let response = match self.http.post_form(&url, fields, &[], signal, None).await {
             Ok(response) => response,
@@ -142,7 +170,8 @@ impl RadiusOAuth {
             access,
             refresh,
             expires_at(expires_in, TOKEN_EXPIRY_SKEW_MS),
-        );
+        )
+        .with_extra("gateway", Value::String(origin));
         if let Some(scope) = str_field(&json, "scope") {
             credential = credential.with_extra("scope", Value::String(scope));
         }
@@ -153,24 +182,28 @@ impl RadiusOAuth {
         let authorization_endpoint = self.discover_authorization_endpoint(&ctx.signal).await?;
         let pkce = generate_pkce();
         let state = uuid::Uuid::new_v4().to_string();
-        let redirect_uri = format!("http://{CALLBACK_HOST}:{CALLBACK_PORT}{CALLBACK_PATH}");
-
         let mut callback = if ctx.local_callback_server {
+            let page = || CallbackPage {
+                success_message: "Signed in to Radius. You may now close this page.".into(),
+                expected_state: Some(state.clone()),
+            };
             Some(
-                LoopbackCallback::bind(
-                    CALLBACK_HOST,
-                    CALLBACK_PORT,
-                    CALLBACK_PATH,
-                    CallbackPage {
-                        success_message: "Signed in to Radius. You may now close this page.".into(),
-                        expected_state: Some(state.clone()),
-                    },
-                )
-                .await?,
+                match LoopbackCallback::bind(CALLBACK_HOST, CALLBACK_PORT, CALLBACK_PATH, page())
+                    .await
+                {
+                    Ok(callback) => callback,
+                    Err(_) => {
+                        LoopbackCallback::bind(CALLBACK_HOST, 0, CALLBACK_PATH, page()).await?
+                    }
+                },
             )
         } else {
             None
         };
+        let redirect_uri = callback
+            .as_ref()
+            .map(|listener| listener.redirect_uri().to_owned())
+            .unwrap_or_else(|| format!("http://{CALLBACK_HOST}:{CALLBACK_PORT}{CALLBACK_PATH}"));
 
         let mut authorize_url = url::Url::parse(&authorization_endpoint)
             .map_err(|e| AuthError::oauth(format!("invalid Radius authorization endpoint: {e}")))?;
@@ -185,26 +218,39 @@ impl RadiusOAuth {
             .append_pair("handoff", "url")
             .append_pair("state", &state);
 
-        ctx.progress(format!("Listening for OAuth callback on {redirect_uri}"));
+        if callback.is_some() {
+            ctx.progress(format!("Listening for OAuth callback on {redirect_uri}"));
+        }
         ctx.emit(AuthEvent::AuthUrl {
             url: authorize_url.to_string(),
             instructions: Some("Continue in your browser.".into()),
         });
 
-        // Upstream's browser login has no manual paste-back path, so without a
-        // callback server there is nothing to wait on.
-        let Some(callback) = callback.as_mut() else {
-            return Err(AuthError::interaction(
-                "Radius browser login needs a local callback server; enable LoginContext::local_callback_server or choose device-code login",
-            ));
-        };
-
-        let params = callback.wait(&ctx.signal).await?;
-        let code = params
-            .as_ref()
-            .and_then(|p| p.get("code"))
-            .cloned()
-            .ok_or_else(|| AuthError::oauth("OAuth callback did not complete."))?;
+        let prompt =
+            TextPrompt::new("Continue in your browser, or paste the full redirect address here:")
+                .placeholder(&redirect_uri);
+        let outcome = await_redirect(ctx, callback.as_mut(), prompt).await;
+        let code = match outcome {
+            Ok(RedirectOutcome::Callback(params)) => params.get("code").cloned(),
+            Ok(RedirectOutcome::Manual(input)) => {
+                if input.state.as_deref() != Some(state.as_str()) {
+                    return Err(AuthError::oauth("OAuth state mismatch"));
+                }
+                input.code
+            }
+            Err(error @ AuthError::Interaction { .. }) => {
+                // An existing callback-only host may lack a manual prompt.
+                let Some(callback) = callback.as_mut() else {
+                    return Err(error);
+                };
+                callback
+                    .wait(&ctx.signal)
+                    .await?
+                    .and_then(|params| params.get("code").cloned())
+            }
+            Err(error) => return Err(error),
+        }
+        .ok_or_else(|| AuthError::oauth("OAuth callback did not complete."))?;
 
         self.request_token(
             &[
@@ -368,6 +414,7 @@ impl OAuthFlow for RadiusOAuth {
         credential: &OAuthCredential,
         signal: AbortSignal,
     ) -> Result<OAuthCredential, AuthError> {
+        self.credential_is_bound_to_gateway(credential)?;
         self.request_token(
             &[
                 ("grant_type", "refresh_token"),
@@ -381,7 +428,15 @@ impl OAuthFlow for RadiusOAuth {
     }
 
     async fn to_auth(&self, credential: &OAuthCredential) -> Result<ModelAuth, AuthError> {
-        Ok(ModelAuth::from_api_key(credential.access.clone()))
+        let bound = self.credential_is_bound_to_gateway(credential)?;
+        let auth = ModelAuth::from_api_key(credential.access.clone());
+        // Keep a cached or externally registered model's base URL from
+        // redirecting a newly issued gateway credential to another origin.
+        Ok(if bound {
+            auth.with_base_url(format!("{}/v1", self.gateway))
+        } else {
+            auth
+        })
     }
 }
 

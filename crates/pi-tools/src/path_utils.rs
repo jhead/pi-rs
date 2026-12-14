@@ -2,15 +2,19 @@
 //!
 //! Port of `.upstream/packages/agent/src/harness/tools/path-utils.ts`.
 
+use std::collections::HashSet;
+
+use percent_encoding::percent_decode_str;
 use pi_core::AbortSignal;
 use unicode_normalization::UnicodeNormalization;
+use url::Url;
 
 use crate::error::FileResult;
 use crate::types::ExecutionEnv;
 
 const NARROW_NO_BREAK_SPACE: char = '\u{202F}';
 
-/// Fold Unicode space variants while preserving literal filename characters.
+/// Fold Unicode space variants for fallback lookups.
 pub fn normalize_tool_path(path: &str) -> String {
     path.chars()
         .map(|c| match c {
@@ -20,46 +24,102 @@ pub fn normalize_tool_path(path: &str) -> String {
         .collect()
 }
 
-/// Resolve a model-supplied path to an absolute path. The path need not exist.
+/// Resolve a literal path to an absolute path. The path need not exist.
 pub async fn resolve_tool_path(
     env: &dyn ExecutionEnv,
     path: &str,
     abort: Option<AbortSignal>,
 ) -> FileResult<String> {
-    env.absolute_path(&normalize_tool_path(path), abort).await
+    env.absolute_path(path, abort).await
 }
 
-/// Resolve a path for reading, trying the spellings a model is likely to get
-/// wrong on macOS: screenshot names use a narrow no-break space before AM/PM,
-/// HFS+ stores filenames in NFD, and typographic apostrophes are common.
-///
-/// Falls back to the plain resolved path when no variant exists, so the caller
-/// reports the error against the path the model actually asked for.
+/// Resolve a path for reading by trying the written path before spelling variants.
 pub async fn resolve_read_tool_path(
     env: &dyn ExecutionEnv,
     path: &str,
     abort: Option<AbortSignal>,
 ) -> FileResult<String> {
-    let resolved = resolve_tool_path(env, path, abort.clone()).await?;
-    let variants = [
-        resolved.clone(),
-        replace_meridiem_space(&resolved),
-        resolved.nfd().collect::<String>(),
-        resolved.replace('\'', "\u{2019}"),
-        resolved.nfd().collect::<String>().replace('\'', "\u{2019}"),
-    ];
+    let (_, absolute_path) = resolve_existing_tool_path(env, path, abort).await?;
+    Ok(absolute_path)
+}
 
-    let mut seen: Vec<&str> = Vec::with_capacity(variants.len());
-    for variant in &variants {
-        if seen.contains(&variant.as_str()) {
+/// Return the spelling found and its absolute location. Variants apply to the
+/// supplied path before the environment attaches a working or home directory.
+pub(crate) async fn resolve_existing_tool_path(
+    env: &dyn ExecutionEnv,
+    path: &str,
+    abort: Option<AbortSignal>,
+) -> FileResult<(String, String)> {
+    let original = resolve_tool_path(env, path, abort.clone()).await?;
+    let candidates = file_url_forms(path).unwrap_or_else(|| path_forms(path));
+    let mut spellings = HashSet::from([path.to_owned()]);
+    let variants: Vec<_> = candidates
+        .into_iter()
+        .filter(|name| spellings.insert(name.clone()))
+        .collect();
+    if variants.is_empty() || env.exists(&original, abort.clone()).await? {
+        return Ok((path.to_owned(), original));
+    }
+
+    let mut tried = HashSet::from([original.clone()]);
+    for spelling in variants {
+        let absolute_path = resolve_tool_path(env, &spelling, abort.clone()).await?;
+        if !tried.insert(absolute_path.clone()) {
             continue;
         }
-        seen.push(variant);
-        if env.exists(variant, abort.clone()).await? {
-            return Ok(variant.clone());
+        if env.exists(&absolute_path, abort.clone()).await? {
+            return Ok((spelling, absolute_path));
         }
     }
-    Ok(resolved)
+    Ok((path.to_owned(), original))
+}
+
+fn path_forms(path: &str) -> Vec<String> {
+    let folded = normalize_tool_path(path);
+    [path, &folded]
+        .into_iter()
+        .flat_map(|spelling| {
+            let decomposed: String = spelling.nfd().collect();
+            let decomposed_with_curly_apostrophes = decomposed.replace('\'', "\u{2019}");
+            [
+                spelling.to_owned(),
+                replace_meridiem_space(spelling),
+                decomposed,
+                spelling.replace('\'', "\u{2019}"),
+                decomposed_with_curly_apostrophes,
+            ]
+        })
+        .collect()
+}
+
+fn file_url_forms(path: &str) -> Option<Vec<String>> {
+    if !path.starts_with("file://") {
+        return None;
+    }
+    let url = Url::parse(path).ok()?;
+    let names: Vec<_> = url
+        .path_segments()?
+        .map(|name| {
+            percent_decode_str(name)
+                .decode_utf8()
+                .ok()
+                .map(|decoded| path_forms(&decoded))
+        })
+        .collect::<Option<_>>()?;
+    let mut forms = Vec::new();
+    for form in 1..names.first()?.len() {
+        if names.iter().all(|name| name[form] == name[0]) {
+            continue;
+        }
+        let mut variant = url.clone();
+        variant
+            .path_segments_mut()
+            .ok()?
+            .clear()
+            .extend(names.iter().map(|name| &name[form]));
+        forms.push(variant.into());
+    }
+    Some(forms)
 }
 
 /// ` AM.` / ` PM.` (any case) becomes narrow-no-break-space + AM/PM, matching
@@ -142,6 +202,40 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resolved, "/work/it\u{2019}s.txt");
+    }
+
+    #[tokio::test]
+    async fn literal_unicode_spaces_take_precedence_and_writes_keep_them() {
+        let env = MemoryExecutionEnv::new("/work");
+        env.write_text("/work/a b.txt", "plain").await;
+        let literal = "/work/a\u{00A0}b.txt";
+        assert_eq!(
+            resolve_tool_path(&env, "a\u{00A0}b.txt", None)
+                .await
+                .unwrap(),
+            literal
+        );
+        assert_eq!(
+            resolve_read_tool_path(&env, "a\u{00A0}b.txt", None)
+                .await
+                .unwrap(),
+            "/work/a b.txt"
+        );
+        env.write_text(literal, "literal").await;
+        assert_eq!(
+            resolve_read_tool_path(&env, "a\u{00A0}b.txt", None)
+                .await
+                .unwrap(),
+            literal
+        );
+    }
+
+    #[test]
+    fn file_url_fallbacks_preserve_escaped_filename_characters() {
+        let forms = file_url_forms("file:///work/a%25%23%3F%27%C2%A0b.txt").unwrap();
+        assert!(forms
+            .iter()
+            .any(|form| form == "file:///work/a%25%23%3F%E2%80%99%20b.txt"));
     }
 
     #[tokio::test]

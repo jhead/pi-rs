@@ -27,13 +27,26 @@ models with effort levels can turn thinking off. Windows file mutations
 share a queue across casing and canonical path spellings.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/7cf495dd7a90b837afe3ca5eaf35180f561e4b8f...8d3d0b452c1f4fabe4bdd277df1a5dc616523fc2)
 
-The latest review covers the next 180 commits through
+The following review covers the next 180 commits through
 `a514508d17d74a8327222a3815ef8defe5085d81`. File tools now preserve leading
 `@` characters in paths such as `@types/global.d.ts`. Upstream's AI test
 fixtures follow its live provider listings, while the catalog pin still
 selects the verified 1.10.0 dataset. Durable code-mode parking depends on
 its persistent task runtime and remains outside the Rust SDK's scope.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/8d3d0b452c1f4fabe4bdd277df1a5dc616523fc2...a514508d17d74a8327222a3815ef8defe5085d81)
+
+The latest review covers the next 528 commits through
+`e5f16d57a36b477ccdb2b3b7f835a511d65628ec`. File tools preserve literal
+Unicode spaces on writes and try the written path before lookup variants.
+Radius OAuth records the issuing gateway, checks that binding on refresh and
+request authentication, and accepts browser paste-back or a loopback callback.
+The catalog pin remains on the verified 1.10.0 revision.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/a514508d17d74a8327222a3815ef8defe5085d81...e5f16d57a36b477ccdb2b3b7f835a511d65628ec)
+
+The SDK uses the host's existing manual OAuth prompt interface. Dedicated
+redirect catchers, Radius-specific catalog storage, and the coding agent's
+multi-path mutation queue are deferred. Durable nested-call subjects depend on
+its persistent task runtime.
 
 The verified 1.10.0 catalog pin predates the Qwen metadata fixes and the
 GPT-6.3 Astra entries. The registry applies the Qwen fixes to the affected
