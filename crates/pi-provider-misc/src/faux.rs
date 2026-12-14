@@ -203,6 +203,10 @@ pub struct FauxModelDefinition {
     pub cost: Option<ModelCostRates>,
     pub context_window: Option<u64>,
     pub max_tokens: Option<u64>,
+    /// Preference among similar models. A lower rank is preferred.
+    pub rank: Option<f64>,
+    /// Short display label such as `preset` or `hf cache`.
+    pub label: Option<String>,
 }
 
 impl FauxModelDefinition {
@@ -215,6 +219,8 @@ impl FauxModelDefinition {
             cost: None,
             context_window: None,
             max_tokens: None,
+            rank: None,
+            label: None,
         }
     }
 
@@ -245,6 +251,16 @@ impl FauxModelDefinition {
 
     pub fn max_tokens(mut self, tokens: u64) -> Self {
         self.max_tokens = Some(tokens);
+        self
+    }
+
+    pub fn rank(mut self, rank: f64) -> Self {
+        self.rank = Some(rank);
+        self
+    }
+
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
         self
     }
 }
@@ -758,33 +774,42 @@ impl FauxCore {
 
         let models = definitions
             .into_iter()
-            .map(|definition| Model {
-                name: definition
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| definition.id.clone()),
-                id: definition.id,
-                api: Api::from(api.clone()),
-                provider: provider.clone(),
-                base_url: FAUX_BASE_URL.to_string(),
-                reasoning: definition.reasoning,
-                thinking_level_map: None,
-                input: definition
-                    .input
-                    .unwrap_or_else(|| vec![Modality::Text, Modality::Image]),
-                cost: ModelCost {
-                    rates: definition.cost.unwrap_or_default(),
-                    tiers: None,
-                },
-                context_window: definition.context_window.unwrap_or(DEFAULT_CONTEXT_WINDOW),
-                max_tokens: definition.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
-                input_limits: None,
-                prompt_cache: None,
-                sampling_params_by_thinking_level: None,
-                extra: Default::default(),
-                sampling_params: None,
-                headers: None,
-                compat: None,
+            .map(|definition| {
+                let mut extra = Map::new();
+                if let Some(rank) = definition.rank.and_then(serde_json::Number::from_f64) {
+                    extra.insert("rank".into(), Value::Number(rank));
+                }
+                if let Some(label) = definition.label {
+                    extra.insert("label".into(), Value::String(label));
+                }
+                Model {
+                    name: definition
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| definition.id.clone()),
+                    id: definition.id,
+                    api: Api::from(api.clone()),
+                    provider: provider.clone(),
+                    base_url: FAUX_BASE_URL.to_string(),
+                    reasoning: definition.reasoning,
+                    thinking_level_map: None,
+                    input: definition
+                        .input
+                        .unwrap_or_else(|| vec![Modality::Text, Modality::Image]),
+                    cost: ModelCost {
+                        rates: definition.cost.unwrap_or_default(),
+                        tiers: None,
+                    },
+                    context_window: definition.context_window.unwrap_or(DEFAULT_CONTEXT_WINDOW),
+                    max_tokens: definition.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
+                    input_limits: None,
+                    prompt_cache: None,
+                    sampling_params_by_thinking_level: None,
+                    extra,
+                    sampling_params: None,
+                    headers: None,
+                    compat: None,
+                }
             })
             .collect();
 

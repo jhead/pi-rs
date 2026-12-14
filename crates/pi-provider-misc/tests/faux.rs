@@ -126,7 +126,9 @@ async fn serves_multiple_models_with_model_aware_factories() {
         FauxModelDefinition::new("faux-fast").named("Faux Fast"),
         FauxModelDefinition::new("faux-thinker")
             .named("Faux Thinker")
-            .reasoning(true),
+            .reasoning(true)
+            .rank(1.5)
+            .label("hf cache"),
     ]));
     let factory = |request: pi_provider_misc::FauxRequest| {
         Ok(faux_assistant_message(format!(
@@ -147,6 +149,12 @@ async fn serves_multiple_models_with_model_aware_factories() {
         vec!["faux-fast", "faux-thinker"]
     );
     assert_eq!(faux.model().id, "faux-fast");
+    let fast_json = serde_json::to_value(faux.model()).unwrap();
+    assert!(fast_json.get("rank").is_none());
+    assert!(fast_json.get("label").is_none());
+    let thinker_json = serde_json::to_value(faux.model_by_id("faux-thinker").unwrap()).unwrap();
+    assert_eq!(thinker_json["rank"], 1.5);
+    assert_eq!(thinker_json["label"], "hf cache");
     assert!(!faux.model_by_id("faux-fast").unwrap().reasoning);
     assert!(faux.model_by_id("faux-thinker").unwrap().reasoning);
     assert!(faux.model_by_id("nope").is_none());

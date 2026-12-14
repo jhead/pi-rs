@@ -15,7 +15,7 @@ use pi_core::tool::{Context, Tool};
 use pi_core::AiError;
 
 use crate::deferred_tools::split_deferred_tools;
-use crate::options::{AnthropicOptions, AnthropicThinkingDisplay};
+use crate::options::{use_claude_code_tool_names, AnthropicOptions, AnthropicThinkingDisplay};
 use pi_provider_common::constrained_sampling::{
     json_schema_tool_parameters, resolve_strict_sampling_with,
 };
@@ -280,7 +280,6 @@ struct ConvertedToolResult {
 
 fn convert_tool_result(
     msg: &ToolResultMessage,
-    is_oauth: bool,
     deferred_tool_names: &HashSet<String>,
     loaded_tool_names: &mut HashSet<String>,
     normalize_tool_name: &dyn Fn(&str) -> String,
@@ -291,11 +290,11 @@ fn convert_tool_result(
         if !deferred_tool_names.contains(&normalized) || loaded_tool_names.contains(&normalized) {
             continue;
         }
-        loaded_tool_names.insert(normalized);
         references.push(json!({
             "type": "tool_reference",
-            "tool_name": if is_oauth { to_claude_code_name(name) } else { name.clone() },
+            "tool_name": normalized,
         }));
+        loaded_tool_names.insert(normalized);
     }
 
     // Anthropic requires text inside an error result. Keep the images as
@@ -356,7 +355,6 @@ fn convert_tool_result(
 
 fn convert_messages(
     transformed: &[Message],
-    is_oauth: bool,
     cache_control: Option<&Value>,
     allow_empty_signature: bool,
     deferred_tool_names: &HashSet<String>,
@@ -453,7 +451,7 @@ fn convert_messages(
                             blocks.push(json!({
                                 "type": "tool_use",
                                 "id": tool_call.id,
-                                "name": if is_oauth { to_claude_code_name(&tool_call.name) } else { tool_call.name.clone() },
+                                "name": normalize_tool_name(&tool_call.name),
                                 "input": Value::Object(tool_call.arguments.clone()),
                             }));
                         }
@@ -473,7 +471,6 @@ fn convert_messages(
                 while let Some(Message::ToolResult(result)) = transformed.get(j) {
                     let converted = convert_tool_result(
                         result,
-                        is_oauth,
                         deferred_tool_names,
                         &mut loaded_tool_names,
                         normalize_tool_name,
@@ -582,7 +579,7 @@ fn unsupported_strict_keyword(key: &str, value: &Value) -> bool {
 
 fn convert_tools(
     tools: &[Tool],
-    is_oauth: bool,
+    normalize_tool_name: &dyn Fn(&str) -> String,
     supports_eager_tool_input_streaming: bool,
     supports_strict_tools: bool,
     cache_control: Option<&Value>,
@@ -610,11 +607,7 @@ fn convert_tools(
         let mut entry = Map::new();
         entry.insert(
             "name".into(),
-            Value::String(if is_oauth {
-                to_claude_code_name(&tool.name)
-            } else {
-                tool.name.clone()
-            }),
+            Value::String(normalize_tool_name(&tool.name)),
         );
         entry.insert(
             "description".into(),
@@ -656,6 +649,7 @@ pub fn build_params(
     anthropic: &AnthropicOptions,
 ) -> Result<BuiltRequest, AiError> {
     let compat = anthropic_compat(model);
+    let claude_code_tool_names = use_claude_code_tool_names(options, is_oauth);
     let (_, cache_control) =
         cache_control_for(model, options.cache_retention, &options.request.env);
     let cache_control = cache_control.as_ref();
@@ -666,7 +660,7 @@ pub fn build_params(
         |id: &str, _model: &Model, _source: &pi_core::AssistantMessage| normalize_tool_call_id(id);
     let transformed = transform_messages(&context.messages, model, Some(&normalize));
 
-    let normalize_tool_name: Box<dyn Fn(&str) -> String> = if is_oauth {
+    let normalize_tool_name: Box<dyn Fn(&str) -> String> = if claude_code_tool_names {
         Box::new(|name: &str| to_claude_code_name(name))
     } else {
         Box::new(|name: &str| name.to_string())
@@ -699,7 +693,6 @@ pub fn build_params(
         "messages".into(),
         Value::Array(convert_messages(
             &transformed,
-            is_oauth,
             cache_control,
             compat.allow_empty_signature,
             &deferred_tool_names,
@@ -751,7 +744,7 @@ pub fn build_params(
     if !immediate_tools.is_empty() || !deferred_tools.is_empty() {
         let mut tools = convert_tools(
             &immediate_tools,
-            is_oauth,
+            normalize_tool_name.as_ref(),
             compat.supports_eager_tool_input_streaming,
             compat.supports_strict_tools,
             if compat.supports_cache_control_on_tools {
@@ -763,7 +756,7 @@ pub fn build_params(
         )?;
         tools.extend(convert_tools(
             &deferred_tools,
-            is_oauth,
+            normalize_tool_name.as_ref(),
             compat.supports_eager_tool_input_streaming,
             compat.supports_strict_tools,
             None,

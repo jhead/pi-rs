@@ -4,12 +4,54 @@ The original TypeScript SDK sources match `d3ab2af96` (0.84.2-era main).
 The December 4, 2026 review covers the next 5,248 upstream commits through
 `41ceb4da7` (1.8.0-era main). [Upstream comparison](https://github.com/earendil-works/pi/compare/d3ab2af969d64997338253c9151190aa1bc33580...41ceb4da736e18d7df8b5c0eef7479a23b2cd629)
 
+The following review covers the next 246 commits through
+`00ba0b04dd87c8b7b7db5b7c0434d327ff8f9c88`. The only change in `packages/ai`
+updates a live OpenRouter context-overflow test to use
+`mistralai/mistral-large-2512`. The Rust catalog already includes that model,
+and the existing offline tests cover OpenRouter and Mistral overflow responses.
+The rest of the range covers Chord, applications, and preview release tooling.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/41ceb4da736e18d7df8b5c0eef7479a23b2cd629...00ba0b04dd87c8b7b7db5b7c0434d327ff8f9c88)
+
+The following review covers the next 893 commits through
+`7cf495dd7a90b837afe3ca5eaf35180f561e4b8f`, including Pi 1.9.0 and 1.9.1.
+The catalog was refreshed to the verified 1.9.1 revision, and faux models
+expose optional `rank` and `label` metadata. Upstream reverted its
+cross-provider temperature compatibility change in `699e93dfe`.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/00ba0b04dd87c8b7b7db5b7c0434d327ff8f9c88...7cf495dd7a90b837afe3ca5eaf35180f561e4b8f)
+
+The following review covers the next 252 commits through
+`8d3d0b452c1f4fabe4bdd277df1a5dc616523fc2`, including Pi 1.10.0. Anthropic
+OAuth clients can preserve application tool names. The Qwen Token Plan
+adapter supports `thinking_budget` for toggle-only models, and known
+models with effort levels can turn thinking off. Windows file mutations
+share a queue across casing and canonical path spellings.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/7cf495dd7a90b837afe3ca5eaf35180f561e4b8f...8d3d0b452c1f4fabe4bdd277df1a5dc616523fc2)
+
+The latest review covers the next 180 commits through
+`a514508d17d74a8327222a3815ef8defe5085d81`. File tools now preserve leading
+`@` characters in paths such as `@types/global.d.ts`. Upstream's AI test
+fixtures follow its live provider listings, while the catalog pin still
+selects the verified 1.10.0 dataset. Durable code-mode parking depends on
+its persistent task runtime and remains outside the Rust SDK's scope.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/8d3d0b452c1f4fabe4bdd277df1a5dc616523fc2...a514508d17d74a8327222a3815ef8defe5085d81)
+
+The verified 1.10.0 catalog pin predates the Qwen metadata fixes and the
+GPT-6.3 Astra entries. The registry applies the Qwen fixes to the affected
+models when it loads the data. GPT-6.3 Astra awaits a catalog revision that
+contains its OpenAI and Codex records.
+
+Google AI Ultra still needs a Google Interactions adapter and OAuth client
+configuration supplied by the host. Pi's llama.cpp model discovery and the
+coding agent's system prompt formatting remain in the application layer.
+Durable's positional prompt entries and MCP transport changes apply to
+components outside the Rust SDK's current coverage.
+
 ## Changes in the standalone SDK
 
 | Area | Updates |
 | --- | --- |
 | Agent and tools | Request preparation, turn completion hooks, queue previews, consistent results for aborted tool batches, tool timing, a standalone tool invocation API, and single-object edit arguments |
-| Models and credentials | 1,666 chat models from the verified schema-6 catalog, current thinking and input limits, rotated OAuth token persistence, account-directed Copilot enrollment, direct ChatGPT sign-in, Meta device sign-in, and credential resolution on each SDK request |
+| Models and credentials | 1,691 chat models from the verified schema-6 catalog, current thinking and input limits, rotated OAuth token persistence, account-directed Copilot enrollment, direct ChatGPT sign-in, Meta device sign-in, and credential resolution on each SDK request |
 | Provider streaming | Streamed tool calls retain parse errors, SSE preserves arbitrary chunk boundaries, Anthropic and OpenAI HTTP hooks see rejected requests, OpenRouter billed totals are preserved, and model adapters honor current reasoning, caching and tool capabilities |
 | Storage | JSONL discovery reads headers, new sessions become visible atomically, and SQLite discovery skips unreadable metadata while opening a specific session reports errors |
 | Telemetry | Trace context propagation and links, counters and histograms, queries over the in-memory trace and metric store, and chronological trace rendering |

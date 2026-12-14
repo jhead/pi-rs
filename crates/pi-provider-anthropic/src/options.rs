@@ -133,6 +133,17 @@ pub struct AnthropicOptions {
     pub tool_choice: Option<AnthropicToolChoice>,
 }
 
+pub(crate) const CLAUDE_CODE_TOOL_NAMES: &str = "claudeCodeToolNames";
+
+pub(crate) fn use_claude_code_tool_names(options: &StreamOptions, is_oauth: bool) -> bool {
+    is_oauth
+        && options
+            .provider_options
+            .get(CLAUDE_CODE_TOOL_NAMES)
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+}
+
 impl AnthropicOptions {
     /// Read the Anthropic knobs out of a generic [`StreamOptions`].
     pub fn from_stream_options(options: &StreamOptions) -> Self {

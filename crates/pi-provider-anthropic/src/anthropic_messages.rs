@@ -30,7 +30,9 @@ use pi_core::{AiError, DoneReason, ErrorReason};
 use pi_http::client::{JsonRequest, SseResponse};
 use pi_http::{HttpClient, RetryPolicy};
 
-use crate::options::{AnthropicEffort, AnthropicOptions};
+use crate::options::{
+    use_claude_code_tool_names, AnthropicEffort, AnthropicOptions, CLAUDE_CODE_TOOL_NAMES,
+};
 use crate::request::{
     anthropic_compat, build_params, cache_control_for, from_claude_code_name, is_oauth_token,
     CLAUDE_CODE_VERSION,
@@ -57,6 +59,7 @@ const MESSAGE_EVENTS: [&str; 6] = [
 #[derive(Clone)]
 pub struct AnthropicMessagesApi {
     http: Arc<HttpClient>,
+    claude_code_tool_names: bool,
 }
 
 impl Default for AnthropicMessagesApi {
@@ -75,12 +78,23 @@ impl AnthropicMessagesApi {
     pub fn new() -> Self {
         Self {
             http: HttpClient::shared(),
+            claude_code_tool_names: true,
         }
     }
 
     /// Use a caller-provided HTTP client (proxy settings, timeouts, test doubles).
     pub fn with_http_client(http: Arc<HttpClient>) -> Self {
-        Self { http }
+        Self {
+            http,
+            claude_code_tool_names: true,
+        }
+    }
+
+    /// Set the adapter default for OAuth tool names. The `claudeCodeToolNames`
+    /// key in a request's provider options takes precedence.
+    pub fn with_claude_code_tool_names(mut self, enabled: bool) -> Self {
+        self.claude_code_tool_names = enabled;
+        self
     }
 }
 
@@ -100,7 +114,13 @@ impl ApiClient for AnthropicMessagesApi {
         let http = self.http.clone();
         let model = model.clone();
         let context = context.clone();
-        let options = options.clone();
+        let mut options = options.clone();
+        if !self.claude_code_tool_names {
+            options
+                .provider_options
+                .entry(CLAUDE_CODE_TOOL_NAMES)
+                .or_insert(Value::Bool(false));
+        }
         tokio::spawn(async move {
             run_stream(http, model, context, options, sink).await;
         });
@@ -326,6 +346,7 @@ async fn execute(
     )
     .map_err(|err| err.message())?;
     let is_oauth = api_key.as_deref().is_some_and(is_oauth_token);
+    let claude_code_tool_names = use_claude_code_tool_names(options, is_oauth);
 
     let built =
         build_params(model, context, is_oauth, options, &anthropic).map_err(|err| err.message())?;
@@ -401,7 +422,7 @@ async fn execute(
             _ => {}
         }
         state
-            .handle_event(&parsed, model, is_oauth, &tools, sink)
+            .handle_event(&parsed, model, claude_code_tool_names, &tools, sink)
             .await?;
     }
 
@@ -484,7 +505,7 @@ impl StreamState {
         &mut self,
         event: &Value,
         model: &Model,
-        is_oauth: bool,
+        claude_code_tool_names: bool,
         tools: &[pi_core::tool::Tool],
         sink: &AssistantMessageEventSink,
     ) -> Result<(), String> {
@@ -563,7 +584,7 @@ impl StreamState {
                             index,
                             AssistantContent::ToolCall(ToolCall {
                                 id: str_at(&block, "id"),
-                                name: if is_oauth {
+                                name: if claude_code_tool_names {
                                     from_claude_code_name(&name, tools)
                                 } else {
                                     name

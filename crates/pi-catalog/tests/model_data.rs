@@ -17,6 +17,40 @@ use pi_catalog::{
 };
 use pi_core::{Api, Modality};
 
+#[test]
+fn qwen_token_plan_applies_the_verified_thinking_toggle_and_budget_rules() {
+    use pi_core::model::{ModelThinkingLevel, ThinkingTokenBudgetField};
+
+    for provider in [
+        "qwen-token-plan",
+        "qwen-token-plan-cn",
+        "qwen-token-plan-individual",
+        "qwen-token-plan-individual-cn",
+    ] {
+        let qwen38 = builtin_model(provider, "qwen3.8-max").unwrap();
+        assert_eq!(
+            qwen38.clamp_thinking_level(ModelThinkingLevel::Off),
+            ModelThinkingLevel::Off
+        );
+        assert_eq!(qwen38.compat.unwrap().thinking_token_budget_field, None);
+
+        let qwen37 = builtin_model(provider, "qwen3.7-plus")
+            .unwrap()
+            .compat
+            .unwrap();
+        assert_eq!(qwen37.supports_reasoning_effort, Some(false));
+        assert_eq!(
+            qwen37.thinking_token_budget_field,
+            Some(ThinkingTokenBudgetField::ThinkingBudget)
+        );
+    }
+    let glm52 = builtin_model("qwen-token-plan-individual", "glm-5.2").unwrap();
+    assert_ne!(
+        glm52.clamp_thinking_level(ModelThinkingLevel::Off),
+        ModelThinkingLevel::Off
+    );
+}
+
 /// Loading the catalog at all proves every entry deserializes into `Model`:
 /// `model_catalog::load` panics on the first malformed shard.
 #[test]

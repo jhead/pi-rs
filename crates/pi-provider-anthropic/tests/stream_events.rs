@@ -140,6 +140,36 @@ async fn oauth_tool_calls_come_back_with_the_callers_tool_name() {
 }
 
 #[tokio::test]
+async fn oauth_tool_name_setting_applies_to_requests_and_events() {
+    let server = sse_server(fixture("tool_use_streaming.sse")).await;
+    let api = api().with_claude_code_tool_names(false);
+    let model = model(&server.uri());
+    let context = user_context("Read a file")
+        .with_tools(vec![pi_core::tool::Tool::no_params("read", "Read a file")]);
+    let mut options = simple_options_with_key();
+    options.stream.request.api_key = Some("sk-ant-oat-fake".into());
+
+    for (request_override, expected_event) in [(None, "Read"), (Some(true), "read")] {
+        if let Some(value) = request_override {
+            options
+                .stream
+                .provider_options
+                .insert("claudeCodeToolNames".into(), value.into());
+        }
+        let events = drain(api.stream_simple(&model, &context, &options).await.unwrap()).await;
+        assert_eq!(
+            terminal(&events).tool_calls().next().unwrap().name,
+            expected_event
+        );
+    }
+
+    let requests = server.received_requests().await.unwrap();
+    let body = |index: usize| requests[index].body_json::<serde_json::Value>().unwrap();
+    assert_eq!(body(0)["tools"][0]["name"], "read");
+    assert_eq!(body(1)["tools"][0]["name"], "Read");
+}
+
+#[tokio::test]
 async fn preserves_refusal_stop_details() {
     let events = run_fixture("refusal.sse", &user_context("blocked request"), |_, _| {}).await;
 
