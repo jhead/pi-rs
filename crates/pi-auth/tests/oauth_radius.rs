@@ -80,6 +80,7 @@ async fn uses_gateway_endpoints_directly_for_device_login() {
     assert_eq!(credential.access, "access-token");
     assert_eq!(credential.refresh, "refresh-token");
     assert_eq!(credential.extra_str("scope"), Some("gateway"));
+    assert_eq!(credential.extra_str("gateway"), Some(server.uri().as_str()));
     let expected = now_ms() + 3_600_000 - TOKEN_EXPIRY_SKEW_MS;
     assert!((credential.expires - expected).abs() < 3_000);
 
@@ -181,6 +182,32 @@ async fn refreshes_directly_through_the_gateway_without_discovery() {
 
     assert_eq!(credential.access, "new-access");
     assert_eq!(credential.refresh, "new-refresh");
+    assert_eq!(credential.extra_str("gateway"), Some(server.uri().as_str()));
+}
+
+#[tokio::test]
+async fn bound_radius_credentials_are_only_usable_at_their_issuing_gateway() {
+    let issuer = MockServer::start().await;
+    let other = MockServer::start().await;
+    let credential =
+        OAuthCredential::new("access", "refresh", 0).with_extra("gateway", json!(issuer.uri()));
+
+    let auth = flow(&issuer).to_auth(&credential).await.unwrap();
+    assert_eq!(auth.base_url, Some(format!("{}/v1", issuer.uri())));
+    let flow = flow(&other);
+    assert!(flow
+        .to_auth(&credential)
+        .await
+        .unwrap_err()
+        .message()
+        .contains("different gateway"));
+    assert!(flow
+        .refresh(&credential, AbortSignal::never())
+        .await
+        .unwrap_err()
+        .message()
+        .contains("different gateway"));
+    assert!(other.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -217,13 +244,28 @@ async fn discovers_only_the_interactive_browser_authorization_endpoint() {
         .mount(&server)
         .await;
 
-    // Browser login without an opted-in callback server reports that clearly
-    // rather than silently hanging; the discovery call still happens first.
-    let (interaction, ctx) = TestInteraction::new().with_select("browser").into_context();
-    let error = flow(&server).login(&ctx).await.unwrap_err();
-
-    assert_eq!(error.code(), "interaction");
-    assert!(error.message().contains("local callback server"));
+    Mock::given(method("POST"))
+        .and(path("/v1/oauth/token"))
+        .and(body_string_contains("code=manual-code"))
+        .and(body_string_contains(
+            "redirect_uri=http%3A%2F%2F127.0.0.1%3A1456%2Foauth%2Fcallback",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "access-token", "refresh_token": "refresh-token", "expires_in": 3600
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (interaction, ctx) = TestInteraction::new()
+        .with_select("browser")
+        .with_manual_answer(|recorded| {
+            let redirect = recorded.query_param("redirect_uri").unwrap();
+            let state = recorded.query_param("state").unwrap();
+            Ok(format!("{redirect}?code=manual-code&state={state}"))
+        })
+        .into_context();
+    let credential = flow(&server).login(&ctx).await.unwrap();
+    assert_eq!(credential.access, "access-token");
     let recorded = interaction.recorded();
     assert_eq!(recorded.auth_urls.len(), 1);
     assert!(recorded

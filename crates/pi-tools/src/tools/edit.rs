@@ -15,7 +15,7 @@ use crate::edit_diff::{
 };
 use crate::error::{FileError, ToolError, ToolResultOf};
 use crate::file_mutation_queue::with_file_mutation_queue;
-use crate::path_utils::resolve_tool_path;
+use crate::path_utils::resolve_existing_tool_path;
 use crate::tool::{check_tool_abort, parse_args, AgentTool, ToolContext, ToolResult};
 use crate::types::FileKind;
 
@@ -138,9 +138,9 @@ just to connect distant changes."
                 "Edit tool input is invalid. edits must contain at least one replacement.",
             ));
         }
-        let path = input.path.clone();
         let edits = input.edits.clone();
-        let absolute_path = resolve_tool_path(context.env.as_ref(), &path, abort.clone()).await?;
+        let (path, absolute_path) =
+            resolve_existing_tool_path(context.env.as_ref(), &input.path, abort.clone()).await?;
 
         with_file_mutation_queue(&context.env, &absolute_path, || async {
             check_tool_abort(&abort)?;
