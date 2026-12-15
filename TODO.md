@@ -35,13 +35,21 @@ selects the verified 1.10.0 dataset. Durable code-mode parking depends on
 its persistent task runtime and remains outside the Rust SDK's scope.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/8d3d0b452c1f4fabe4bdd277df1a5dc616523fc2...a514508d17d74a8327222a3815ef8defe5085d81)
 
-The latest review covers the next 528 commits through
+The following review covers the next 528 commits through
 `e5f16d57a36b477ccdb2b3b7f835a511d65628ec`. File tools preserve literal
 Unicode spaces on writes and try the written path before lookup variants.
 Radius OAuth records the issuing gateway, checks that binding on refresh and
 request authentication, and accepts browser paste-back or a loopback callback.
 The catalog pin remains on the verified 1.10.0 revision.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/a514508d17d74a8327222a3815ef8defe5085d81...e5f16d57a36b477ccdb2b3b7f835a511d65628ec)
+
+The latest review covers the next 621 commits through
+`e7806c3c6190719e131b5060b9ee33f5747090c5`. Catalog metadata reads the embedded
+manifest without decoding the provider shards, preserving the existing public
+timestamp and schema APIs. The catalog pin remains on the verified 1.10.0
+revision. Durable transcript gap handling and the P4 worker's prompt-cache
+warming depend on the upstream runtime and remain outside the Rust SDK.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/e5f16d57a36b477ccdb2b3b7f835a511d65628ec...e7806c3c6190719e131b5060b9ee33f5747090c5)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's
