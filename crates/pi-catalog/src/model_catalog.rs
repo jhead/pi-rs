@@ -105,11 +105,16 @@ struct Manifest {
     generated_at: String,
 }
 
+fn manifest() -> Option<&'static Manifest> {
+    static DATA_MANIFEST: OnceLock<Option<Manifest>> = OnceLock::new();
+    DATA_MANIFEST
+        .get_or_init(|| serde_json::from_str(MANIFEST).ok())
+        .as_ref()
+}
+
 pub(crate) struct Catalog {
     /// Provider id -> models, both in generated order.
     pub(crate) by_provider: IndexMap<String, Vec<Model>>,
-    pub(crate) generated_at: Option<String>,
-    pub(crate) schema_version: u32,
 }
 
 #[derive(Deserialize)]
@@ -179,12 +184,7 @@ fn load() -> Catalog {
         by_provider.insert((*provider).to_string(), models);
     }
 
-    let manifest: Option<Manifest> = serde_json::from_str(MANIFEST).ok();
-    Catalog {
-        by_provider,
-        generated_at: manifest.as_ref().map(|m| m.generated_at.clone()),
-        schema_version: manifest.map(|m| m.schema_version).unwrap_or(0),
-    }
+    Catalog { by_provider }
 }
 
 pub(crate) fn catalog() -> &'static Catalog {
@@ -230,14 +230,14 @@ pub fn builtin_model_count() -> usize {
     catalog().by_provider.values().map(Vec::len).sum()
 }
 
-/// ISO-8601 timestamp stamped into the data by the upstream generator.
+/// ISO-8601 timestamp from the embedded manifest, available without loading model shards.
 pub fn builtin_model_data_generated_at() -> Option<String> {
-    catalog().generated_at.clone()
+    manifest().map(|data| data.generated_at.clone())
 }
 
 /// Schema version of the embedded data, as recorded by the upstream generator.
 pub fn builtin_model_data_schema_version() -> u32 {
-    catalog().schema_version
+    manifest().map_or(0, |data| data.schema_version)
 }
 
 // Preserve model references written before upstream renamed the Azure provider.
