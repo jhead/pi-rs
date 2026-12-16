@@ -12,7 +12,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use pi_core::{
     AbortSignal, AssistantMessage, AssistantMessageEvent, InputContent, Message, Model,
-    ModelThinkingLevel, ToolResultMessage, Usage,
+    ModelThinkingLevel, ToolCall, ToolResultMessage, Usage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -354,14 +354,23 @@ pub trait ApiKeyProvider: Send + Sync + 'static {
     async fn api_key(&self, provider: &str) -> Option<String>;
 }
 
-/// Called before a tool executes, after arguments have been validated.
+/// Tool policy consulted during preparation.
 #[async_trait]
 pub trait BeforeToolCall: Send + Sync + 'static {
+    /// Called before a registered tool executes, after arguments have been validated.
     async fn before_tool_call(
         &self,
-        context: BeforeToolCallContext,
-        signal: Option<AbortSignal>,
-    ) -> Option<BeforeToolCallResult>;
+        _context: BeforeToolCallContext,
+        _signal: Option<AbortSignal>,
+    ) -> Option<BeforeToolCallResult> {
+        None
+    }
+
+    /// Error text for a call to an unavailable tool. Returning `None` uses
+    /// the default message. Execution hooks are skipped for this call.
+    fn missing_tool_error(&self, _tool_call: ToolCall) -> Option<String> {
+        None
+    }
 }
 
 /// Called after a tool finishes, before `tool_execution_end` is emitted.

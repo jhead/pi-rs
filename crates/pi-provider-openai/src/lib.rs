@@ -60,6 +60,7 @@ pub mod openai_codex_responses;
 pub mod openai_completions;
 pub mod openai_responses;
 pub mod openai_responses_shared;
+pub mod openrouter_user_models;
 
 pub use azure_openai_responses::AzureOpenAiResponsesClient;
 pub use compat::{

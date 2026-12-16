@@ -1507,38 +1507,94 @@ async fn standalone_calls_share_hooks_and_forward_updates_while_the_tool_is_runn
     assert_eq!(outcome.result.text_output(), "Operation aborted");
 }
 
+struct ScriptOnlyToolPolicy;
+
+#[async_trait]
+impl BeforeToolCall for ScriptOnlyToolPolicy {
+    async fn before_tool_call(
+        &self,
+        _context: BeforeToolCallContext,
+        _signal: Option<AbortSignal>,
+    ) -> Option<BeforeToolCallResult> {
+        panic!("missing tools must skip the execution hook");
+    }
+
+    fn missing_tool_error(&self, tool_call: pi_core::ToolCall) -> Option<String> {
+        (tool_call.name == "hidden").then(|| "Call hidden from a script".to_string())
+    }
+}
+
+#[tokio::test]
+async fn standalone_missing_tool_error_uses_the_policy_or_default() {
+    let options = pi_agent::RunToolCallOptions {
+        context: AgentContext::default(),
+        assistant_message: text_message("caller"),
+        tools: Vec::new(),
+        before_tool_call: Some(Arc::new(ScriptOnlyToolPolicy)),
+        after_tool_call: Some(Arc::new(FnAfter(
+            |_: AfterToolCallContext| -> Result<Option<AfterToolCallResult>, AgentError> {
+                panic!("missing tools must skip the execution hook");
+            },
+        ))),
+        signal: None,
+        on_update: None,
+    };
+
+    for (name, expected) in [
+        ("hidden", "Call hidden from a script"),
+        ("missing", "Tool missing not found"),
+    ] {
+        let call = tool_call("id", name, json!({}))
+            .as_tool_call()
+            .unwrap()
+            .clone();
+        let outcome = pi_agent::run_tool_call(call, options.clone()).await;
+        assert!(outcome.is_error);
+        assert_eq!(outcome.result.text_output(), expected);
+    }
+}
+
 #[tokio::test]
 async fn unknown_tools_produce_an_error_tool_result() {
-    let script = ScriptedStream::new(vec![
-        Turn::Done(tool_use_message(vec![tool_call(
-            "tool-1",
-            "missing",
-            json!({}),
-        )])),
-        Turn::Done(text_message("done")),
-    ]);
+    for mode in [ToolExecutionMode::Sequential, ToolExecutionMode::Parallel] {
+        let script = ScriptedStream::new(vec![
+            Turn::Done(tool_use_message(vec![
+                tool_call("tool-1", "missing", json!({})),
+                tool_call("tool-2", "hidden", json!({})),
+            ])),
+            Turn::Done(text_message("done")),
+        ]);
+        let mut config = base_config();
+        config.tool_execution = mode;
+        config.before_tool_call = Some(Arc::new(ScriptOnlyToolPolicy));
 
-    let mut run = agent_loop(
-        vec![user("go")],
-        context_with_tools(vec![]),
-        base_config(),
-        None,
-        script.into_stream_fn(),
-    );
-    let events = run.collect_events().await;
-    run.result().await.unwrap();
+        let mut run = agent_loop(
+            vec![user("go")],
+            context_with_tools(vec![]),
+            config,
+            None,
+            script.into_stream_fn(),
+        );
+        let events = run.collect_events().await;
+        run.result().await.unwrap();
 
-    let (is_error, text) = events
-        .iter()
-        .find_map(|e| match e {
-            AgentEvent::ToolExecutionEnd {
-                is_error, result, ..
-            } => Some((*is_error, tool_result_text(result))),
-            _ => None,
-        })
-        .unwrap();
-    assert!(is_error);
-    assert_eq!(text, "Tool missing not found");
+        let results: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::ToolExecutionEnd {
+                    is_error, result, ..
+                } => Some((*is_error, tool_result_text(result))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            results,
+            vec![
+                (true, "Tool missing not found".to_string()),
+                (true, "Call hidden from a script".to_string()),
+            ]
+        );
+    }
 }
 
 #[tokio::test]
