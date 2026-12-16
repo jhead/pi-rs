@@ -771,8 +771,12 @@ async fn prepare_tool_call(
     }
 
     let Some(tool) = tools.iter().find(|t| t.name() == tool_call.name).cloned() else {
+        let message = before_tool_call
+            .as_ref()
+            .and_then(|hook| hook.missing_tool_error(tool_call.clone()))
+            .unwrap_or_else(|| format!("Tool {} not found", tool_call.name));
         return Preparation::Immediate {
-            result: error_tool_result(format!("Tool {} not found", tool_call.name)),
+            result: error_tool_result(message),
             is_error: true,
         };
     };
