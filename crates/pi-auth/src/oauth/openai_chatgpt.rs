@@ -143,7 +143,7 @@ impl OAuthFlow for OpenAIChatGPTOAuth {
                     "/auth/callback",
                     CallbackPage {
                         success_message:
-                            "OpenAI authentication completed. You can close this window.".into(),
+                            "Signed in to ChatGPT. You may now close this page.".into(),
                         expected_state: Some(state.clone()),
                     },
                 )

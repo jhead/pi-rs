@@ -31,7 +31,9 @@ pub use load::{
     BUILT_IN_OAUTH_PROVIDERS,
 };
 pub use meta::MetaOAuth;
-pub use oauth_page::{oauth_error_html, oauth_success_html};
+pub use oauth_page::{
+    oauth_error_html, oauth_page_html, oauth_success_html, OAuthPageOptions, OAUTH_PAGE_STYLE,
+};
 pub use openai_chatgpt::OpenAIChatGPTOAuth;
 pub use openai_codex::OpenAICodexOAuth;
 pub use openrouter::OpenRouterOAuth;
