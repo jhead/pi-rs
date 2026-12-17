@@ -51,7 +51,7 @@ revision. Durable transcript gap handling and the P4 worker's prompt-cache
 warming depend on the upstream runtime and remain outside the Rust SDK.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/e5f16d57a36b477ccdb2b3b7f835a511d65628ec...e7806c3c6190719e131b5060b9ee33f5747090c5)
 
-The latest review covers the next 380 commits through
+The following review covers the next 380 commits through
 `b9adba2e4aeb7242909844eb55bafb6abeb16c88`. Hosts can customize the error
 for unavailable tools through the existing tool policy. The standalone
 OpenRouter helper filters a caller's chat catalog and applies account limits
@@ -61,6 +61,17 @@ deferred because adapters have separate provider-specific User-Agent policies.
 P4's per-account refresh, Durable run observers and abort receipts, and the
 remote environment and MCP changes depend on runtime APIs outside the SDK.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/e7806c3c6190719e131b5060b9ee33f5747090c5...b9adba2e4aeb7242909844eb55bafb6abeb16c88)
+
+The latest review covers the next 676 commits through
+`aee8aa8c35e6c7c2d826a575e379ec5bb393ccd8`. The shared OAuth landing
+page follows the system's light or dark appearance. Rust hosts can render
+custom escaped text and use the exact stylesheet for their CSP. The ChatGPT
+callback now uses the upstream success message. Existing Rust header merging
+already implements case-insensitive overrides. The upstream catalog protocol
+change captures a client token in the service's User-Agent parser. The
+catalog pin remains at 1.10.0. P4 provider configuration, Windows terminal
+hosting, and the coding agent's external editor remain app-level features.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/b9adba2e4aeb7242909844eb55bafb6abeb16c88...aee8aa8c35e6c7c2d826a575e379ec5bb393ccd8)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's
