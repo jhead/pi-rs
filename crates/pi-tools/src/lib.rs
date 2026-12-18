@@ -62,7 +62,6 @@ pub use tool::{
     AgentTool, AgentToolRef, ToolContext, ToolExecutionMode, ToolResult, ToolUpdateCallback,
 };
 pub use tools::bash::{BashExecution, BashPrepare, BashTool, BashToolDetails, BashToolOptions};
-pub use tools::default_tools;
 pub use tools::edit::{EditTool, EditToolDetails};
 pub use tools::find::{FindTool, FindToolDetails};
 pub use tools::grep::{GrepTool, GrepToolDetails};
@@ -70,6 +69,7 @@ pub use tools::read::{
     ImageProcessor, ImageProcessorResult, ReadTool, ReadToolDetails, ReadToolOptions,
 };
 pub use tools::write::WriteTool;
+pub use tools::{default_tools, default_tools_with_output_limits};
 pub use truncate::{
     format_size, truncate_head, truncate_line, truncate_tail, TruncatedBy, TruncationOptions,
     TruncationResult, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, GREP_MAX_LINE_LENGTH,

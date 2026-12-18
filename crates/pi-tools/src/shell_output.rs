@@ -2,7 +2,7 @@
 //!
 //! Port of `.upstream/packages/agent/src/harness/utils/shell-output.ts`.
 //!
-//! The capture keeps only the tail of the output in memory (2x the byte limit)
+//! The capture keeps only a bounded tail of the output in memory
 //! and, once either limit is exceeded, streams everything to a temp file so the
 //! tool can point the model at the full log.
 //!
@@ -19,10 +19,7 @@ use std::sync::Arc;
 use pi_core::AbortSignal;
 
 use crate::error::{ExecResult, ExecutionError, ExecutionErrorCode};
-use crate::truncate::{
-    truncate_tail, TruncatedBy, TruncationOptions, TruncationResult, DEFAULT_MAX_BYTES,
-    DEFAULT_MAX_LINES,
-};
+use crate::truncate::{truncate_tail, TruncatedBy, TruncationOptions, TruncationResult};
 use crate::types::{ExecutionEnvRef, ShellExecOptions};
 
 /// Snapshot of the capture while the command is still running.
@@ -31,7 +28,7 @@ pub struct ShellCaptureProgress {
     pub output: String,
     pub truncation: TruncationResult,
     pub full_output_path: Option<String>,
-    /// Bytes in the currently open (unterminated) last line.
+    /// Bytes in the last output line, excluding its newline.
     pub last_line_bytes: usize,
 }
 
@@ -120,19 +117,20 @@ struct CaptureState {
     completed_lines: usize,
     has_open_line: bool,
     current_line_bytes: usize,
+    last_completed_line_bytes: usize,
     full_output_path: Option<String>,
     full_output_requested: bool,
 }
 
 impl CaptureState {
-    fn progress(&self) -> ShellCaptureProgress {
-        let tail_truncation = truncate_tail(&self.tail_output, TruncationOptions::default());
+    fn progress(&self, limits: TruncationOptions) -> ShellCaptureProgress {
+        let tail_truncation = truncate_tail(&self.tail_output, limits);
         let total_lines = self.completed_lines + usize::from(self.has_open_line);
-        let truncated = total_lines > DEFAULT_MAX_LINES || self.total_bytes > DEFAULT_MAX_BYTES;
+        let truncated = total_lines > limits.max_lines || self.total_bytes > limits.max_bytes;
         let truncated_by = if truncated {
             tail_truncation
                 .truncated_by
-                .or(Some(if self.total_bytes > DEFAULT_MAX_BYTES {
+                .or(Some(if self.total_bytes > limits.max_bytes {
                     TruncatedBy::Bytes
                 } else {
                     TruncatedBy::Lines
@@ -155,7 +153,11 @@ impl CaptureState {
             },
             truncation,
             full_output_path: self.full_output_path.clone(),
-            last_line_bytes: self.current_line_bytes,
+            last_line_bytes: if self.has_open_line {
+                self.current_line_bytes
+            } else {
+                self.last_completed_line_bytes
+            },
         }
     }
 }
@@ -186,7 +188,18 @@ pub async fn execute_shell_with_capture(
     command: &str,
     options: ShellCaptureOptions,
 ) -> ExecResult<ShellCaptureResult> {
-    let max_output_bytes = DEFAULT_MAX_BYTES * 2;
+    execute_shell_with_capture_limits(env, command, options, TruncationOptions::default()).await
+}
+
+pub(crate) async fn execute_shell_with_capture_limits(
+    env: &ExecutionEnvRef,
+    command: &str,
+    options: ShellCaptureOptions,
+    limits: TruncationOptions,
+) -> ExecResult<ShellCaptureResult> {
+    // Keep extra bytes for UTF-8 alignment and the final newline, so even a
+    // one-byte limit can distinguish a long last line from an empty one.
+    let max_output_bytes = limits.max_bytes.saturating_mul(2).saturating_add(4);
     // `None` is the end-of-stream sentinel: a shell implementation may hold a
     // clone of the output callback (and therefore of the sender) past `exec`.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Option<String>>();
@@ -206,6 +219,12 @@ pub async fn execute_shell_with_capture(
                 state.total_bytes += text_bytes;
                 state.completed_lines += text.matches('\n').count();
                 if let Some(last_newline) = text.rfind('\n') {
+                    let completed = &text[..last_newline];
+                    state.last_completed_line_bytes = completed
+                        .rsplit_once('\n')
+                        .map_or(state.current_line_bytes + completed.len(), |(_, line)| {
+                            line.len()
+                        });
                     let trailing = &text[last_newline + 1..];
                     state.current_line_bytes = trailing.len();
                     state.has_open_line = !trailing.is_empty();
@@ -217,7 +236,7 @@ pub async fn execute_shell_with_capture(
                 state.tail_output.push_str(&text);
                 let total_lines = state.completed_lines + usize::from(state.has_open_line);
                 let over_limit =
-                    state.total_bytes > DEFAULT_MAX_BYTES || total_lines > DEFAULT_MAX_LINES;
+                    state.total_bytes > limits.max_bytes || total_lines > limits.max_lines;
                 let write = if over_limit && !state.full_output_requested {
                     let initial = state.tail_output.clone();
                     ensure_full_output_file(&env, &mut state, &initial).await
@@ -236,7 +255,7 @@ pub async fn execute_shell_with_capture(
 
                 state.tail_output = trim_to_last_utf8_bytes(&state.tail_output, max_output_bytes);
                 if let Some(on_chunk) = &on_chunk {
-                    on_chunk(&text, &state.progress());
+                    on_chunk(&text, &state.progress(limits));
                 }
             }
             (state, capture_error)
@@ -277,11 +296,11 @@ pub async fn execute_shell_with_capture(
         )
     })?;
 
-    let mut progress = state.progress();
+    let mut progress = state.progress(limits);
     if progress.truncation.truncated && !state.full_output_requested {
         let initial = state.tail_output.clone();
         ensure_full_output_file(env, &mut state, &initial).await?;
-        progress = state.progress();
+        progress = state.progress(limits);
     }
     if let Some(error) = capture_error {
         return Err(error);
@@ -339,6 +358,7 @@ mod tests {
 
     use super::*;
     use crate::memory::MemoryExecutionEnv;
+    use crate::truncate::DEFAULT_MAX_LINES;
     use crate::types::ShellOutput;
 
     fn env_emitting(chunks: Vec<String>) -> ExecutionEnvRef {
@@ -388,6 +408,28 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result.output, "a\nb\n");
+    }
+
+    #[tokio::test]
+    async fn tiny_limits_preserve_utf8_boundaries_and_last_line_size() {
+        let env = env_emitting(vec!["prefix".into(), "☃\n".into()]);
+        let result = execute_shell_with_capture_limits(
+            &env,
+            "x",
+            ShellCaptureOptions::new(),
+            TruncationOptions::new(10, 1),
+        )
+        .await
+        .unwrap();
+
+        assert!(result.output.is_empty());
+        assert!(result.truncation.last_line_partial);
+        assert_eq!(result.last_line_bytes, "prefix☃".len());
+        let full = env
+            .read_text_file(&result.full_output_path.unwrap(), None)
+            .await
+            .unwrap();
+        assert_eq!(full, "prefix☃\n");
     }
 
     #[tokio::test]

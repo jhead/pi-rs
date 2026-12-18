@@ -179,7 +179,9 @@ async fn read_reports_images_from_disk() {
         .await
         .unwrap();
 
-    assert!(result.text_output().contains("Read image file [image/png]"));
+    assert!(result
+        .text_output()
+        .contains("Read image file shot.png [image/png]"));
     assert_eq!(result.content.len(), 2);
 }
 

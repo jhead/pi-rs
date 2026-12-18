@@ -13,6 +13,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::error::{ToolError, ToolResultOf};
+
 pub const DEFAULT_MAX_LINES: usize = 2000;
 pub const DEFAULT_MAX_BYTES: usize = 50 * 1024;
 /// Max characters per grep match line.
@@ -71,6 +73,15 @@ impl TruncationOptions {
         }
     }
 
+    pub(crate) fn validate_tool_limits(self) -> ToolResultOf<()> {
+        if self.max_lines == 0 || self.max_bytes == 0 {
+            return Err(ToolError::invalid_arguments(
+                "Tool output limits must both be greater than zero",
+            ));
+        }
+        Ok(())
+    }
+
     /// Byte limit only: used where a row limit already caps the output (grep, find).
     pub fn bytes_only(max_bytes: usize) -> Self {
         Self {
@@ -100,6 +111,15 @@ pub fn format_size(bytes: usize) -> String {
         format!("{:.1}KB", bytes as f64 / 1024.0)
     } else {
         format!("{:.1}MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+/// Display whole kilobytes without a decimal in a tool description.
+pub(crate) fn format_limit(bytes: usize) -> String {
+    if bytes >= 1024 && bytes.is_multiple_of(1024) {
+        format!("{}KB", bytes / 1024)
+    } else {
+        format_size(bytes)
     }
 }
 
