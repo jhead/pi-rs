@@ -10,12 +10,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{ToolError, ToolResultOf};
-use crate::path_utils::resolve_read_tool_path;
+use crate::path_utils::resolve_existing_tool_path;
 use crate::tool::{parse_args, AgentTool, ToolContext, ToolResult};
 use crate::tools::image::{detect_supported_image_mime_type, encode_base64};
 use crate::truncate::{
-    format_size, truncate_head, TruncatedBy, TruncationOptions, TruncationResult,
-    DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES,
+    format_limit, format_size, truncate_head, TruncatedBy, TruncationOptions, TruncationResult,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -81,6 +80,7 @@ impl std::fmt::Debug for ReadToolOptions {
 #[derive(Clone, Default)]
 pub struct ReadTool {
     options: ReadToolOptions,
+    output_limits: TruncationOptions,
 }
 
 impl ReadTool {
@@ -89,7 +89,17 @@ impl ReadTool {
     }
 
     pub fn with_options(options: ReadToolOptions) -> Self {
-        Self { options }
+        Self {
+            options,
+            ..Self::default()
+        }
+    }
+
+    /// Set the maximum text lines and UTF-8 bytes returned before a continuation notice.
+    pub fn with_output_limits(mut self, output_limits: TruncationOptions) -> ToolResultOf<Self> {
+        output_limits.validate_tool_limits()?;
+        self.output_limits = output_limits;
+        Ok(self)
     }
 }
 
@@ -102,10 +112,11 @@ impl AgentTool for ReadTool {
     fn description(&self) -> String {
         format!(
             "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). \
-Images are sent as attachments. For text files, output is truncated to {DEFAULT_MAX_LINES} lines or {}KB \
+Images are sent as attachments. For text files, output is truncated to {} lines or {} \
 (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with \
 offset until complete.",
-            DEFAULT_MAX_BYTES / 1024
+            self.output_limits.max_lines,
+            format_limit(self.output_limits.max_bytes)
         )
     }
 
@@ -128,15 +139,15 @@ offset until complete.",
         abort: Option<AbortSignal>,
     ) -> ToolResultOf<ToolResult> {
         let input: ReadToolInput = parse_args("read", args)?;
-        let absolute_path =
-            resolve_read_tool_path(context.env.as_ref(), &input.path, abort.clone()).await?;
+        let (path, absolute_path) =
+            resolve_existing_tool_path(context.env.as_ref(), &input.path, abort.clone()).await?;
         let bytes = context
             .env
             .read_binary_file(&absolute_path, abort.clone())
             .await?;
 
         if let Some(mime_type) = detect_supported_image_mime_type(&bytes) {
-            return Ok(self.read_image(&bytes, mime_type).await);
+            return Ok(self.read_image(&path, &bytes, mime_type).await);
         }
 
         let text_content = String::from_utf8_lossy(&bytes);
@@ -165,7 +176,7 @@ offset until complete.",
             None => all_lines[start_line..].join("\n"),
         };
 
-        let truncation = truncate_head(&selected_content, TruncationOptions::default());
+        let truncation = truncate_head(&selected_content, self.output_limits);
         let mut details: Option<ReadToolDetails> = None;
         let output_text = if truncation.first_line_exceeds_limit {
             let first_line_size = format_size(all_lines[start_line].len());
@@ -173,9 +184,10 @@ offset until complete.",
                 truncation: Some(truncation.clone()),
             });
             format!(
-                "[Line {start_line_display} is {first_line_size}, exceeds {} limit. Use bash: sed -n '{start_line_display}p' {} | head -c {DEFAULT_MAX_BYTES}]",
-                format_size(DEFAULT_MAX_BYTES),
-                input.path
+                "[Line {start_line_display} is {first_line_size}, exceeds {} limit. Use bash: sed -n '{start_line_display}p' {} | head -c {}]",
+                format_size(self.output_limits.max_bytes),
+                input.path,
+                self.output_limits.max_bytes
             )
         } else if truncation.truncated {
             let end_line_display = start_line_display + truncation.output_lines - 1;
@@ -187,7 +199,7 @@ offset until complete.",
             } else {
                 format!(
                     "\n\n[Showing lines {start_line_display}-{end_line_display} of {total_file_lines} ({} limit). Use offset={next_offset} to continue.]",
-                    format_size(DEFAULT_MAX_BYTES)
+                    format_size(self.output_limits.max_bytes)
                 )
             };
             let text = format!("{}{suffix}", truncation.content);
@@ -216,12 +228,12 @@ offset until complete.",
 }
 
 impl ReadTool {
-    async fn read_image(&self, bytes: &[u8], mime_type: &str) -> ToolResult {
+    async fn read_image(&self, path: &str, bytes: &[u8], mime_type: &str) -> ToolResult {
         if let Some(processor) = &self.options.image_processor {
             let auto_resize = self.options.auto_resize_images.unwrap_or(true);
             return match processor.process(bytes, mime_type, auto_resize).await {
                 ImageProcessorResult::Failed { message } => {
-                    ToolResult::text(format!("Read image file [{mime_type}]\n{message}"))
+                    ToolResult::text(format!("Read image file {path} [{mime_type}]\n{message}"))
                 }
                 ImageProcessorResult::Processed {
                     data,
@@ -235,7 +247,9 @@ impl ReadTool {
                     };
                     ToolResult {
                         content: vec![
-                            InputContent::text(format!("Read image file [{mime_type}]{hints}")),
+                            InputContent::text(format!(
+                                "Read image file {path} [{mime_type}]{hints}"
+                            )),
                             InputContent::image(data, mime_type),
                         ],
                         ..Default::default()
@@ -244,13 +258,13 @@ impl ReadTool {
             };
         }
         if mime_type == "image/bmp" {
-            return ToolResult::text(
-                "Read image file [image/bmp]\n[Image omitted: configure an imageProcessor to convert BMP images.]",
-            );
+            return ToolResult::text(format!(
+                "Read image file {path} [image/bmp]\n[Image omitted: configure an imageProcessor to convert BMP images.]"
+            ));
         }
         ToolResult {
             content: vec![
-                InputContent::text(format!("Read image file [{mime_type}]")),
+                InputContent::text(format!("Read image file {path} [{mime_type}]")),
                 InputContent::image(encode_base64(bytes), mime_type),
             ],
             ..Default::default()
@@ -324,6 +338,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn applies_configured_line_and_utf8_byte_limits() {
+        let (_env, context) = context_with("sample.txt", "éé\nabc\nlast").await;
+
+        for (limits, expected, reason) in [
+            (TruncationOptions::new(1, 100), "éé", TruncatedBy::Lines),
+            (TruncationOptions::new(10, 4), "éé", TruncatedBy::Bytes),
+        ] {
+            let tool = ReadTool::new().with_output_limits(limits).unwrap();
+            assert!(tool.description().contains(&format!(
+                "{} lines or {}B",
+                limits.max_lines, limits.max_bytes
+            )));
+            let result = tool
+                .execute(json!({ "path": "sample.txt" }), &context, None)
+                .await
+                .unwrap();
+            let output = result.text_output();
+            assert_eq!(output.split("\n\n").next(), Some(expected));
+            assert!(output.contains("Use offset=2 to continue."));
+            let details: ReadToolDetails = serde_json::from_value(result.details.unwrap()).unwrap();
+            let truncation = details.truncation.unwrap();
+            assert_eq!(truncation.truncated_by, Some(reason));
+            assert_eq!(truncation.output_bytes, 4);
+            assert_eq!(truncation.max_lines, limits.max_lines);
+            assert_eq!(truncation.max_bytes, limits.max_bytes);
+        }
+    }
+
+    #[tokio::test]
     async fn does_not_count_a_trailing_newline_as_an_extra_line_at_the_limit() {
         let content = format!("{}\n", vec!["x"; 2000].join("\n"));
         let (_env, context) = context_with("exact.txt", &content).await;
@@ -360,15 +403,19 @@ mod tests {
     async fn detects_supported_images_by_content() {
         let env = Arc::new(MemoryExecutionEnv::new("/work"));
         let png = tiny_png();
-        env.write_file("image.txt", &png, None).await.unwrap();
+        let actual_path = "image\u{202f}PM.txt";
+        env.write_file(actual_path, &png, None).await.unwrap();
         let context = ToolContext::new(env as ExecutionEnvRef);
 
         let result = ReadTool::new()
-            .execute(json!({ "path": "image.txt" }), &context, None)
+            .execute(json!({ "path": "image PM.txt" }), &context, None)
             .await
             .unwrap();
 
-        assert!(result.text_output().contains("Read image file [image/png]"));
+        assert_eq!(
+            result.text_output(),
+            format!("Read image file {actual_path} [image/png]")
+        );
         assert!(result
             .content
             .contains(&InputContent::image(encode_base64(&png), "image/png")));
@@ -427,9 +474,10 @@ mod tests {
         assert_eq!(seen.0, bmp);
         assert_eq!(seen.1, "image/bmp");
         assert!(!seen.2);
-        assert!(result
-            .text_output()
-            .contains("[Image converted from image/bmp to image/png.]"));
+        assert_eq!(
+            result.text_output(),
+            "Read image file image.bmp [image/png]\n[Image converted from image/bmp to image/png.]"
+        );
         assert!(result
             .content
             .contains(&InputContent::image("converted", "image/png")));
@@ -454,7 +502,9 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(result.text_output().contains("[Image omitted"));
+        assert!(result
+            .text_output()
+            .starts_with("Read image file image.bmp [image/bmp]\n[Image omitted"));
         assert_eq!(result.content.len(), 1);
     }
 }

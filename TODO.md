@@ -62,7 +62,7 @@ P4's per-account refresh, Durable run observers and abort receipts, and the
 remote environment and MCP changes depend on runtime APIs outside the SDK.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/e7806c3c6190719e131b5060b9ee33f5747090c5...b9adba2e4aeb7242909844eb55bafb6abeb16c88)
 
-The latest review covers the next 676 commits through
+The following review covers the next 676 commits through
 `aee8aa8c35e6c7c2d826a575e379ec5bb393ccd8`. The shared OAuth landing
 page follows the system's light or dark appearance. Rust hosts can render
 custom escaped text and use the exact stylesheet for their CSP. The ChatGPT
@@ -72,6 +72,16 @@ change captures a client token in the service's User-Agent parser. The
 catalog pin remains at 1.10.0. P4 provider configuration, Windows terminal
 hosting, and the coding agent's external editor remain app-level features.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/b9adba2e4aeb7242909844eb55bafb6abeb16c88...aee8aa8c35e6c7c2d826a575e379ec5bb393ccd8)
+
+The latest review covers the next 315 commits through
+`636f5fa032044881cfe10d0f58c30af9aad2db5c`. Image reads name the resolved
+file. Hosts can configure line and byte limits for read and bash output,
+including shell spill files and read continuation notices. Rust already
+counts UTF-8 bytes with string lengths. Durable nested-call subjects,
+code-mode output budgets, and PowerShell settings apply to tools beyond
+the SDK's current coverage. The MCP image-resource label was reverted
+upstream.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/aee8aa8c35e6c7c2d826a575e379ec5bb393ccd8...636f5fa032044881cfe10d0f58c30af9aad2db5c)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's

@@ -13,10 +13,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{ExecutionErrorCode, ToolError, ToolResultOf};
-use crate::shell_output::{execute_shell_with_capture, ShellCaptureOptions, ShellCaptureProgress};
+use crate::shell_output::{
+    execute_shell_with_capture_limits, ShellCaptureOptions, ShellCaptureProgress,
+};
 use crate::tool::{parse_args, AgentTool, ToolContext, ToolResult};
 use crate::truncate::{
-    format_size, TruncatedBy, TruncationResult, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES,
+    format_limit, format_size, TruncatedBy, TruncationOptions, TruncationResult,
 };
 use crate::types::MAX_TIMEOUT_SECONDS;
 
@@ -83,6 +85,7 @@ impl std::fmt::Debug for BashToolOptions {
 #[derive(Clone, Default)]
 pub struct BashTool {
     options: BashToolOptions,
+    output_limits: TruncationOptions,
 }
 
 impl BashTool {
@@ -91,7 +94,17 @@ impl BashTool {
     }
 
     pub fn with_options(options: BashToolOptions) -> Self {
-        Self { options }
+        Self {
+            options,
+            ..Self::default()
+        }
+    }
+
+    /// Set the maximum lines and UTF-8 bytes retained from the command's output.
+    pub fn with_output_limits(mut self, output_limits: TruncationOptions) -> ToolResultOf<Self> {
+        output_limits.validate_tool_limits()?;
+        self.output_limits = output_limits;
+        Ok(self)
     }
 }
 
@@ -133,9 +146,10 @@ impl AgentTool for BashTool {
     fn description(&self) -> String {
         format!(
             "Execute a bash command in the current working directory. Returns stdout and stderr. \
-Output is truncated to last {DEFAULT_MAX_LINES} lines or {}KB (whichever is hit first). If truncated, \
+Output is truncated to last {} lines or {} (whichever is hit first). If truncated, \
 full output is saved to a temp file. Optionally provide a timeout in seconds.",
-            DEFAULT_MAX_BYTES / 1024
+            self.output_limits.max_lines,
+            format_limit(self.output_limits.max_bytes)
         )
     }
 
@@ -193,7 +207,7 @@ full output is saved to a temp file. Optionally provide a timeout in seconds.",
             }) as Arc<dyn Fn(&str, &ShellCaptureProgress) + Send + Sync>
         });
 
-        let capture = execute_shell_with_capture(
+        let capture = execute_shell_with_capture_limits(
             &context.env,
             &execution.command,
             ShellCaptureOptions {
@@ -205,6 +219,7 @@ full output is saved to a temp file. Optionally provide a timeout in seconds.",
                 on_chunk,
                 return_execution_errors: true,
             },
+            self.output_limits,
         )
         .await?;
 
@@ -246,7 +261,7 @@ full output is saved to a temp file. Optionally provide a timeout in seconds.",
                 output_text.push_str(&format!(
                     "\n\n[Showing lines {start_line}-{end_line} of {} ({} limit). Full output: {full_output_path}]",
                     capture.truncation.total_lines,
-                    format_size(DEFAULT_MAX_BYTES)
+                    format_size(self.output_limits.max_bytes)
                 ));
             }
         }
@@ -293,6 +308,7 @@ mod tests {
     use super::*;
     use crate::error::ExecutionError;
     use crate::memory::MemoryExecutionEnv;
+    use crate::truncate::DEFAULT_MAX_LINES;
     use crate::types::{ExecutionEnvRef, ShellOutput};
 
     fn env_with_output(chunks: Vec<String>, exit_code: i32) -> Arc<MemoryExecutionEnv> {
@@ -326,6 +342,39 @@ mod tests {
             .unwrap();
 
         assert_eq!(result.text_output(), "outerr");
+    }
+
+    #[tokio::test]
+    async fn spills_full_output_with_configured_limits() {
+        let output = "first\nsecond\nlast\n";
+        let env = env_with_output(vec!["first\n".into(), "second\nlast\n".into()], 0);
+        let context = ToolContext::new(env.clone() as ExecutionEnvRef);
+
+        for (limits, reason) in [
+            (TruncationOptions::new(1, 32), TruncatedBy::Lines),
+            (TruncationOptions::new(10, 4), TruncatedBy::Bytes),
+        ] {
+            let tool = BashTool::new().with_output_limits(limits).unwrap();
+            assert!(tool.description().contains(&format!(
+                "last {} lines or {}B",
+                limits.max_lines, limits.max_bytes
+            )));
+            let result = tool
+                .execute(json!({ "command": "emit" }), &context, None)
+                .await
+                .unwrap();
+            assert_eq!(result.text_output().split("\n\n").next(), Some("last"));
+            let details: BashToolDetails = serde_json::from_value(result.details.unwrap()).unwrap();
+            let truncation = details.truncation.unwrap();
+            assert_eq!(truncation.truncated_by, Some(reason));
+            assert_eq!(truncation.output_lines, 1);
+            assert_eq!(truncation.max_lines, limits.max_lines);
+            assert_eq!(truncation.max_bytes, limits.max_bytes);
+            assert_eq!(
+                env.read_text(&details.full_output_path.unwrap()).await,
+                output
+            );
+        }
     }
 
     #[tokio::test]
