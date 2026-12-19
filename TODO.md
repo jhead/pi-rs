@@ -73,7 +73,7 @@ catalog pin remains at 1.10.0. P4 provider configuration, Windows terminal
 hosting, and the coding agent's external editor remain app-level features.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/b9adba2e4aeb7242909844eb55bafb6abeb16c88...aee8aa8c35e6c7c2d826a575e379ec5bb393ccd8)
 
-The latest review covers the next 315 commits through
+The following review covers the next 315 commits through
 `636f5fa032044881cfe10d0f58c30af9aad2db5c`. Image reads name the resolved
 file. Hosts can configure line and byte limits for read and bash output,
 including shell spill files and read continuation notices. Rust already
@@ -82,6 +82,17 @@ code-mode output budgets, and PowerShell settings apply to tools beyond
 the SDK's current coverage. The MCP image-resource label was reverted
 upstream.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/aee8aa8c35e6c7c2d826a575e379ec5bb393ccd8...636f5fa032044881cfe10d0f58c30af9aad2db5c)
+
+The latest review covers the next 170 commits through
+`b807b284b354aaff3b7a8b618d44007cc74d7a50`. Google Generative AI and
+Vertex honor explicit `thinkingConfig` and `requiresToolCallId` flags,
+with model ID fallbacks for existing models. Radius browser and device
+authorization accept an optional host product name. Gemini rolling alias
+metadata awaits a verified catalog revision. The Gemini Helium catalog
+entry also requires the Google AI Ultra adapter. Radius billing notices
+are part of the coding
+agent UI. Code mode and MCP changes apply to their upstream runtimes.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/636f5fa032044881cfe10d0f58c30af9aad2db5c...b807b284b354aaff3b7a8b618d44007cc74d7a50)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's

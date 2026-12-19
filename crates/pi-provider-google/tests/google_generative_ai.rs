@@ -9,7 +9,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use pi_core::content::AssistantContent;
 use pi_core::message::{Message, StopReason, UserMessage};
-use pi_core::model::ThinkingLevel;
+use pi_core::model::{ThinkingBudgets, ThinkingLevel};
 use pi_core::options::{AbortHandle, SimpleStreamOptions, StreamOptions};
 use pi_core::tool::{Context, Tool};
 use pi_core::ApiClient;
@@ -519,4 +519,54 @@ async fn stream_simple_maps_reasoning_to_a_thinking_level_on_gemini_3() {
     assert_eq!(thinking["includeThoughts"], true);
     assert_eq!(thinking["thinkingLevel"], "HIGH");
     assert!(thinking.get("thinkingBudget").is_none());
+}
+
+#[tokio::test]
+async fn stream_simple_honors_explicit_thinking_configuration() {
+    for (model_id, format, expected) in [
+        (
+            "gemini-helium",
+            "level",
+            serde_json::json!({"includeThoughts": true, "thinkingLevel": "HIGH"}),
+        ),
+        (
+            "gemini-4-argon",
+            "budget",
+            serde_json::json!({"includeThoughts": true, "thinkingBudget": 1234}),
+        ),
+    ] {
+        let server = MockServer::start().await;
+        let route = format!("/v1beta/models/{model_id}:streamGenerateContent");
+        Mock::given(method("POST"))
+            .and(path(route))
+            .respond_with(sse("text_stream.sse"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let mut model = gemini_model(&base_url(&server), model_id);
+        let compat = serde_json::json!({ "thinkingConfig": format });
+        model.compat = Some(serde_json::from_value(compat).unwrap());
+        let client = GoogleGenerativeAiClient::with_http_client(http_client());
+        let stream = client
+            .stream_simple(
+                &model,
+                &context(),
+                &SimpleStreamOptions {
+                    stream: options(),
+                    reasoning: Some(ThinkingLevel::High),
+                    thinking_budgets: Some(ThinkingBudgets {
+                        high: Some(1234),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        collect_events(stream).await;
+        assert_eq!(
+            recorded_body(&server).await["generationConfig"]["thinkingConfig"],
+            expected
+        );
+    }
 }
