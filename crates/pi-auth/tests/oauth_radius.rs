@@ -75,7 +75,25 @@ async fn uses_gateway_endpoints_directly_for_device_login() {
     let (interaction, ctx) = TestInteraction::new()
         .with_select("device-code")
         .into_context();
-    let credential = flow(&server).login(&ctx).await.unwrap();
+    let credential = flow(&server)
+        .with_product("pi-roam".into())
+        .login(&ctx)
+        .await
+        .unwrap();
+
+    let requests = server.received_requests().await.unwrap();
+    let device_request = requests
+        .iter()
+        .find(|request| request.url.path() == "/v1/oauth/device")
+        .unwrap();
+    assert!(url::form_urlencoded::parse(&device_request.body)
+        .any(|(key, value)| key == "product" && value == "pi-roam"));
+    assert!(requests
+        .iter()
+        .filter(|request| request.url.path() == "/v1/oauth/token")
+        .all(|request| {
+            url::form_urlencoded::parse(&request.body).all(|(key, _)| key != "product")
+        }));
 
     assert_eq!(credential.access, "access-token");
     assert_eq!(credential.refresh, "refresh-token");
@@ -264,9 +282,14 @@ async fn discovers_only_the_interactive_browser_authorization_endpoint() {
             Ok(format!("{redirect}?code=manual-code&state={state}"))
         })
         .into_context();
-    let credential = flow(&server).login(&ctx).await.unwrap();
+    let credential = flow(&server)
+        .with_product("pi-roam".into())
+        .login(&ctx)
+        .await
+        .unwrap();
     assert_eq!(credential.access, "access-token");
     let recorded = interaction.recorded();
+    assert_eq!(recorded.query_param("product").as_deref(), Some("pi-roam"));
     assert_eq!(recorded.auth_urls.len(), 1);
     assert!(recorded
         .auth_url()

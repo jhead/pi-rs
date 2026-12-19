@@ -8,7 +8,7 @@ use crate::options::GoogleThinking;
 use crate::wire::GoogleThinkingLevel;
 use pi_core::content::{AssistantContent, InputContent};
 use pi_core::message::{Message, StopReason};
-use pi_core::model::{Model, ModelThinkingLevel, ThinkingBudgets};
+use pi_core::model::{GoogleThinkingConfig, Model, ModelThinkingLevel, ThinkingBudgets};
 use pi_core::options::SimpleStreamOptions;
 use pi_core::tool::{Context, Tool};
 use pi_core::AiError;
@@ -136,8 +136,8 @@ pub fn supports_google_strict_tool_sampling(model_id: &str) -> bool {
     gemini_major_version(model_id).is_some_and(|v| v >= 3)
 }
 
-fn normalize_tool_call_id(model_id: &str, id: &str) -> String {
-    if !requires_tool_call_id(model_id) {
+fn normalize_tool_call_id(id: &str, include_id: bool) -> String {
+    if !include_id {
         return id.to_string();
     }
     let sanitized: String = id
@@ -156,11 +156,14 @@ fn normalize_tool_call_id(model_id: &str, id: &str) -> String {
 /// Port of `convertMessages`: internal messages to Gemini `Content[]`.
 pub fn convert_messages(model: &Model, context: &Context) -> Vec<Content> {
     let mut contents: Vec<Content> = Vec::new();
-    let model_id = model.id.clone();
-    let normalize = move |id: &str| normalize_tool_call_id(&model_id, id);
-    // Upstream's normalizer is `(id, model, source)`; Google only needs the id.
-    let normalize_id =
-        |id: &str, _model: &Model, _source: &pi_core::AssistantMessage| normalize(id);
+    let include_id = model
+        .compat
+        .as_ref()
+        .and_then(|compat| compat.requires_tool_call_id)
+        .unwrap_or_else(|| requires_tool_call_id(&model.id));
+    let normalize_id = |id: &str, _model: &Model, _source: &pi_core::AssistantMessage| {
+        normalize_tool_call_id(id, include_id)
+    };
     let transformed = transform_messages(&context.messages, model, Some(&normalize_id));
 
     for msg in &transformed {
@@ -236,7 +239,7 @@ pub fn convert_messages(model: &Model, context: &Context) -> Vec<Content> {
                                 resolve_thought_signature(same, call.thought_signature.as_deref());
                             parts.push(Part {
                                 function_call: Some(FunctionCall {
-                                    id: requires_tool_call_id(&model.id).then(|| call.id.clone()),
+                                    id: include_id.then(|| call.id.clone()),
                                     args: Some(call.arguments.clone()),
                                     name: Some(call.name.clone()),
                                 }),
@@ -300,7 +303,7 @@ pub fn convert_messages(model: &Model, context: &Context) -> Vec<Content> {
                         name: Some(result.tool_name.clone()),
                         response: Some(Value::Object(response)),
                         parts: (has_images && multimodal).then(|| image_parts.clone()),
-                        id: requires_tool_call_id(&model.id).then(|| result.tool_call_id.clone()),
+                        id: include_id.then(|| result.tool_call_id.clone()),
                     }),
                     ..Default::default()
                 };
@@ -489,6 +492,14 @@ pub fn map_stop_reason(reason: &str) -> StopReason {
 }
 
 pub(crate) fn uses_thinking_level(model: &Model) -> bool {
+    if let Some(format) = model
+        .compat
+        .as_ref()
+        .and_then(|compat| compat.thinking_config)
+    {
+        return format == GoogleThinkingConfig::Level;
+    }
+
     is_gemini3_pro_model(&model.id)
         || is_gemini3_flash_model(&model.id)
         || gemini_major_version(&model.id).is_some_and(|major| major >= 4)
@@ -744,6 +755,38 @@ mod tests {
             .collect();
         assert_eq!(call_ids, vec!["call_1", "call_2"]);
         assert_eq!(response_ids, vec!["call_1", "call_2"]);
+    }
+
+    #[test]
+    fn explicit_tool_call_id_setting_overrides_the_model_id() {
+        for (model_id, enabled, expected) in [
+            ("gemini-helium", true, Some("call_1")),
+            ("gemini-3-pro-preview", false, None),
+        ] {
+            let source_model = model("other-model");
+            let mut model = model(model_id);
+            let compat = serde_json::json!({ "requiresToolCallId": enabled });
+            model.compat = Some(serde_json::from_value(compat).unwrap());
+            let context = Context::new(vec![
+                assistant(
+                    &source_model,
+                    vec![AssistantContent::ToolCall(ToolCall::new("call.1", "bash"))],
+                ),
+                Message::ToolResult(ToolResultMessage::text("call.1", "bash", "hi", false)),
+            ]);
+            let contents = convert_messages(&model, &context);
+            let parts: Vec<_> = contents.iter().flat_map(|c| c.parts()).collect();
+            let call = parts
+                .iter()
+                .find_map(|part| part.function_call.as_ref())
+                .unwrap();
+            let response = parts
+                .iter()
+                .find_map(|part| part.function_response.as_ref())
+                .unwrap();
+            assert_eq!(call.id.as_deref(), expected);
+            assert_eq!(response.id.as_deref(), expected);
+        }
     }
 
     #[test]

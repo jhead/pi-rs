@@ -59,6 +59,7 @@ pub struct RadiusOAuth {
     http: OAuthHttp,
     name: String,
     gateway: String,
+    product: Option<String>,
 }
 
 impl RadiusOAuth {
@@ -68,7 +69,14 @@ impl RadiusOAuth {
             http,
             name: name.into(),
             gateway: normalize_radius_gateway_url(gateway.as_ref()),
+            product: None,
         }
+    }
+
+    /// Identify the host product in browser and device authorization requests.
+    pub fn with_product(mut self, product: String) -> Self {
+        self.product = Some(product);
+        self
     }
 
     pub fn gateway(&self) -> &str {
@@ -217,6 +225,11 @@ impl RadiusOAuth {
             .append_pair("code_challenge_method", "S256")
             .append_pair("handoff", "url")
             .append_pair("state", &state);
+        if let Some(product) = &self.product {
+            authorize_url
+                .query_pairs_mut()
+                .append_pair("product", product);
+        }
 
         if callback.is_some() {
             ctx.progress(format!("Listening for OAuth callback on {redirect_uri}"));
@@ -271,15 +284,13 @@ impl RadiusOAuth {
         ctx: &LoginContext,
     ) -> Result<OAuthCredential, AuthError> {
         let url = format!("{}/v1/oauth/device", self.gateway);
+        let mut fields = vec![("client_id", OAUTH_CLIENT_ID), ("scope", OAUTH_SCOPE)];
+        if let Some(product) = self.product.as_deref() {
+            fields.push(("product", product));
+        }
         let response = self
             .http
-            .post_form(
-                &url,
-                &[("client_id", OAUTH_CLIENT_ID), ("scope", OAUTH_SCOPE)],
-                &[],
-                &ctx.signal,
-                None,
-            )
+            .post_form(&url, &fields, &[], &ctx.signal, None)
             .await?;
         if !response.ok() {
             return Err(read_oauth_response_error(

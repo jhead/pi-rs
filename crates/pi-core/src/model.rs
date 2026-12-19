@@ -306,6 +306,14 @@ pub struct ModelCompat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_explicit_prompt_cache_mode: Option<bool>,
 
+    // --- Google Generative AI / Vertex ---
+    /// Whether this model accepts discrete thinking levels or a token budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_config: Option<GoogleThinkingConfig>,
+    /// Whether function calls and responses must include the matching tool call ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires_tool_call_id: Option<bool>,
+
     // --- anthropic-messages ---
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_eager_tool_input_streaming: Option<bool>,
@@ -351,6 +359,14 @@ pub struct ModelCompat {
 pub enum MaxTokensField {
     MaxCompletionTokens,
     MaxTokens,
+}
+
+/// How a Google model expects its thinking configuration on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GoogleThinkingConfig {
+    Level,
+    Budget,
 }
 
 /// Top-level request field for a provider's reasoning budget.
