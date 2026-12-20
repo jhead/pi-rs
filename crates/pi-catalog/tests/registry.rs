@@ -123,6 +123,69 @@ fn registers_replaces_and_deletes_providers() {
     assert_eq!(registry.provider_count(), 0);
 }
 
+/// Port of the provider default case in `models-runtime.test.ts`.
+#[test]
+fn provider_default_tracks_the_current_catalog() {
+    let registry = ModelRegistry::new();
+    registry.set_provider(test_provider_with(
+        "custom",
+        vec![
+            test_model("custom", "model-a"),
+            test_model("custom", "model-b"),
+        ],
+    ));
+
+    assert_eq!(registry.provider_default_model_id("custom".into()), None);
+    registry
+        .set_provider_default_model_id("custom".into(), Some("model-b".into()))
+        .unwrap();
+    assert_eq!(
+        registry
+            .provider_default_model_id("custom".into())
+            .as_deref(),
+        Some("model-b")
+    );
+
+    registry
+        .set_provider_models("custom", vec![test_model("custom", "model-a")])
+        .unwrap();
+    assert_eq!(registry.provider_default_model_id("custom".into()), None);
+
+    registry
+        .set_provider_models("custom", vec![test_model("custom", "model-b")])
+        .unwrap();
+    assert_eq!(
+        registry
+            .provider_default_model_id("custom".into())
+            .as_deref(),
+        Some("model-b")
+    );
+    registry
+        .set_provider_default_model_id("custom".into(), None)
+        .unwrap();
+    assert_eq!(registry.provider_default_model_id("custom".into()), None);
+}
+
+#[test]
+fn provider_registration_changes_clear_only_the_affected_defaults() {
+    let registry = ModelRegistry::new();
+    for provider in ["p1", "p2"] {
+        registry.set_provider(test_provider(provider));
+        registry
+            .set_provider_default_model_id(provider.into(), Some("model-a".into()))
+            .unwrap();
+    }
+    assert!(registry.delete_provider("p1"));
+    registry.set_provider(test_provider("p1"));
+    assert_eq!(registry.provider_default_model_id("p1".into()), None);
+    assert_eq!(
+        registry.provider_default_model_id("p2".into()).as_deref(),
+        Some("model-a")
+    );
+    registry.set_provider(test_provider("p2"));
+    assert_eq!(registry.provider_default_model_id("p2".into()), None);
+}
+
 /// `models-runtime.test.ts`: "lists and finds models per provider".
 #[test]
 fn lists_and_finds_models_per_provider() {

@@ -173,6 +173,8 @@ struct Inner {
     /// Insertion-ordered, like upstream's `Map`. Replacing a provider keeps its
     /// position, which listing order depends on.
     providers: IndexMap<String, Provider>,
+    /// In-memory recommendations supplied by the host for the current account.
+    provider_default_model_ids: HashMap<String, String>,
     /// Api id -> adapter.
     apis: HashMap<String, ApiClientRef>,
 }
@@ -289,19 +291,22 @@ impl ModelRegistry {
 
     /// Upsert by `provider.id`. An existing provider keeps its listing position.
     pub fn set_provider(&self, provider: Provider) {
-        self.inner
-            .write()
-            .providers
-            .insert(provider.id.clone(), provider);
+        let mut inner = self.inner.write();
+        inner.provider_default_model_ids.remove(&provider.id);
+        inner.providers.insert(provider.id.clone(), provider);
     }
 
     pub fn delete_provider(&self, id: &str) -> bool {
+        let mut inner = self.inner.write();
+        inner.provider_default_model_ids.remove(id);
         // shift_remove, not swap_remove: listing order must stay stable.
-        self.inner.write().providers.shift_remove(id).is_some()
+        inner.providers.shift_remove(id).is_some()
     }
 
     pub fn clear_providers(&self) {
-        self.inner.write().providers.clear();
+        let mut inner = self.inner.write();
+        inner.provider_default_model_ids.clear();
+        inner.providers.clear();
     }
 
     pub fn providers(&self) -> Vec<Provider> {
@@ -321,6 +326,46 @@ impl ModelRegistry {
     }
 
     // ---- models -------------------------------------------------------
+
+    /// Set or clear the current account's provider-recommended chat model ID.
+    ///
+    /// A provider can set its recommendation before refreshing its model list.
+    /// Replacing the provider registration discards its previous recommendation.
+    pub fn set_provider_default_model_id(
+        &self,
+        provider: String,
+        model_id: Option<String>,
+    ) -> Result<(), CatalogError> {
+        let mut inner = self.inner.write();
+        let provider_id = inner
+            .provider(&provider)
+            .ok_or(CatalogError::UnknownProvider { provider })?
+            .id
+            .clone();
+        if let Some(model_id) = model_id {
+            inner
+                .provider_default_model_ids
+                .insert(provider_id, model_id);
+        } else {
+            inner.provider_default_model_ids.remove(&provider_id);
+        }
+        Ok(())
+    }
+
+    /// Read the recommended chat model ID when it is in the provider's current catalog.
+    ///
+    /// Mirrors upstream's in-memory recommendation. Hosts can check account
+    /// eligibility before using it as a default.
+    pub fn provider_default_model_id(&self, provider: String) -> Option<String> {
+        let inner = self.inner.read();
+        let provider = inner.provider(&provider)?;
+        let model_id = inner.provider_default_model_ids.get(&provider.id)?;
+        provider
+            .models
+            .iter()
+            .any(|model| model.provider == provider.id && model.id == *model_id)
+            .then(|| model_id.clone())
+    }
 
     /// Every model from every provider, in provider then catalog order.
     pub fn models(&self) -> Vec<Model> {
