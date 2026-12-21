@@ -180,6 +180,14 @@ struct Inner {
 }
 
 impl Inner {
+    fn set_default_model_id(&mut self, provider: String, model_id: Option<String>) {
+        if let Some(model_id) = model_id {
+            self.provider_default_model_ids.insert(provider, model_id);
+        } else {
+            self.provider_default_model_ids.remove(&provider);
+        }
+    }
+
     fn provider(&self, id: &str) -> Option<&Provider> {
         self.providers.get(id).or_else(|| {
             self.providers
@@ -342,13 +350,7 @@ impl ModelRegistry {
             .ok_or(CatalogError::UnknownProvider { provider })?
             .id
             .clone();
-        if let Some(model_id) = model_id {
-            inner
-                .provider_default_model_ids
-                .insert(provider_id, model_id);
-        } else {
-            inner.provider_default_model_ids.remove(&provider_id);
-        }
+        inner.set_default_model_id(provider_id, model_id);
         Ok(())
     }
 
@@ -443,6 +445,24 @@ impl ModelRegistry {
                     provider: provider.to_string(),
                 })?;
         entry.models = models;
+        Ok(())
+    }
+
+    /// Replace a provider's catalog and its current account recommendation together.
+    ///
+    /// Pass `None` for an offline catalog or an account without a recommendation.
+    pub fn set_provider_models_with_default(
+        &self,
+        provider: String,
+        models: Vec<Model>,
+        default_model_id: Option<String>,
+    ) -> Result<(), CatalogError> {
+        let mut inner = self.inner.write();
+        let Some(entry) = inner.providers.get_mut(&provider) else {
+            return Err(CatalogError::UnknownProvider { provider });
+        };
+        entry.models = models;
+        inner.set_default_model_id(provider, default_model_id);
         Ok(())
     }
 
