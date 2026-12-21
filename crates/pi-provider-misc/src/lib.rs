@@ -32,6 +32,7 @@ pub mod faux;
 pub mod mistral_conversations;
 pub mod pi_messages;
 pub mod provider;
+pub mod radius_config;
 pub mod support;
 
 pub use faux::{
@@ -47,6 +48,7 @@ pub use pi_messages::{
     pi_messages_provider, PiMessagesApi, PiMessagesEvent, PiMessagesRewriteImpact, PI_MESSAGES_API,
 };
 pub use provider::{ProviderDescriptor, ProviderRegistration};
+pub use radius_config::{fetch_radius_catalog, RadiusCatalog};
 
 /// Every provider this crate can register: Mistral plus a Radius-style
 /// `pi-messages` gateway. The faux provider is intentionally not included —

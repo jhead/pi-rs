@@ -167,6 +167,31 @@ fn provider_default_tracks_the_current_catalog() {
 }
 
 #[test]
+fn publishes_an_account_catalog_and_recommendation_together() {
+    let registry = ModelRegistry::new();
+    registry.set_provider(test_provider("radius"));
+    let catalog = vec![test_model("radius", "account-model")];
+    registry
+        .set_provider_models_with_default(
+            "radius".into(),
+            catalog.clone(),
+            Some("account-model".into()),
+        )
+        .unwrap();
+    assert_eq!(registry.provider_models("radius"), catalog);
+    assert_eq!(
+        registry.provider_default_model_id("radius".into()).as_deref(),
+        Some("account-model")
+    );
+
+    registry
+        .set_provider_models_with_default("radius".into(), catalog, None)
+        .unwrap();
+    assert!(registry.get_model("radius", "account-model").is_some());
+    assert_eq!(registry.provider_default_model_id("radius".into()), None);
+}
+
+#[test]
 fn provider_registration_changes_clear_only_the_affected_defaults() {
     let registry = ModelRegistry::new();
     for provider in ["p1", "p2"] {

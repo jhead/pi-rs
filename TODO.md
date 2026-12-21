@@ -93,13 +93,22 @@ entry also requires the Google AI Ultra adapter. Radius billing notices
 are part of the coding agent UI. Code mode and MCP changes apply to their upstream runtimes.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/636f5fa032044881cfe10d0f58c30af9aad2db5c...b807b284b354aaff3b7a8b618d44007cc74d7a50)
 
-The latest review covers the next 189 commits through
+The following review covers the next 189 commits through
 `51c98db77b1f2376248cbe1a8bdb90be592b6ac3`. The model registry exposes
 an in-memory provider recommendation for a model in its current catalog.
 Hosts check account eligibility and select their own fallback. Upstream
 scoped availability refresh, compaction notices, and thinking level
 descriptions belong to the coding agent runtime and UI.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/b807b284b354aaff3b7a8b618d44007cc74d7a50...51c98db77b1f2376248cbe1a8bdb90be592b6ac3)
+
+The latest review covers the next 134 commits through
+`1fdd6b30f28f8a10faf44585750d6af40b6e3f3d`. Hosts can fetch Radius chat
+models and the account recommendation from the authenticated gateway and
+install both in the registry together. Recommendations remain in memory.
+Hosts own credential binding, refresh timing, and clearing recommendations
+before a refresh or offline restore. The coding agent's startup model
+discovery, fallback policy, and CLI changes remain in the application.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/51c98db77b1f2376248cbe1a8bdb90be592b6ac3...1fdd6b30f28f8a10faf44585750d6af40b6e3f3d)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's
