@@ -180,7 +180,9 @@ fn publishes_an_account_catalog_and_recommendation_together() {
         .unwrap();
     assert_eq!(registry.provider_models("radius"), catalog);
     assert_eq!(
-        registry.provider_default_model_id("radius".into()).as_deref(),
+        registry
+            .provider_default_model_id("radius".into())
+            .as_deref(),
         Some("account-model")
     );
 

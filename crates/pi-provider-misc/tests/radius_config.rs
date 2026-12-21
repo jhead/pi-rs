@@ -11,7 +11,11 @@ async fn discovers_only_defaults_present_in_the_authenticated_chat_catalog() {
     let base_url = format!("{}/v1", server.uri());
 
     for (key, default, expected) in [
-        ("first", json!("organization-only"), Some("organization-only")),
+        (
+            "first",
+            json!("organization-only"),
+            Some("organization-only"),
+        ),
         ("second", json!("removed"), None),
         ("third", json!(42), None),
     ] {

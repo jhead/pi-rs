@@ -15,7 +15,11 @@ use url::Url;
 #[serde(rename_all = "camelCase")]
 pub struct RadiusCatalog {
     pub models: Vec<Model>,
-    #[serde(default, rename = "defaultModel", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "defaultModel",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub default_model_id: Option<String>,
 }
 
