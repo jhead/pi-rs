@@ -101,7 +101,7 @@ scoped availability refresh, compaction notices, and thinking level
 descriptions belong to the coding agent runtime and UI.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/b807b284b354aaff3b7a8b618d44007cc74d7a50...51c98db77b1f2376248cbe1a8bdb90be592b6ac3)
 
-The latest review covers the next 134 commits through
+The following review covers the next 134 commits through
 `1fdd6b30f28f8a10faf44585750d6af40b6e3f3d`. Hosts can fetch Radius chat
 models and the account recommendation from the authenticated gateway and
 install both in the registry together. Recommendations remain in memory.
@@ -110,15 +110,21 @@ before a refresh or offline restore. The coding agent's startup model
 discovery, fallback policy, and CLI changes remain in the application.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/51c98db77b1f2376248cbe1a8bdb90be592b6ac3...1fdd6b30f28f8a10faf44585750d6af40b6e3f3d)
 
+The latest review covers the next 101 commits through
+`5f7ccdf287f12a752c297442c12deca330499c37`, including Pi 1.11.0. The
+verified source release supplies the new catalog, including Claude Opus
+and Sonnet 5.6, GPT-6.3 Astra, and Gemini Helium for Google Generative AI.
+Anthropic retries rejected preferred strict tools without strict mode and
+reports schema enforcement failures as retryable. The Bedrock adapter and
+Google AI Ultra remain deferred. Upstream restricted app-specific
+User-Agent tokens to first-party services. Shared client identity and the
+Pi Roam packaging changes stay outside this port.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/1fdd6b30f28f8a10faf44585750d6af40b6e3f3d...5f7ccdf287f12a752c297442c12deca330499c37)
+
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's
 multi-path mutation queue are deferred. Durable nested-call subjects depend on
 its persistent task runtime.
-
-The verified 1.10.0 catalog pin predates the Qwen metadata fixes and the
-GPT-6.3 Astra entries. The registry applies the Qwen fixes to the affected
-models when it loads the data. GPT-6.3 Astra awaits a catalog revision that
-contains its OpenAI and Codex records.
 
 Google AI Ultra still needs a Google Interactions adapter and OAuth client
 configuration supplied by the host. Pi's llama.cpp model discovery and the
@@ -131,7 +137,7 @@ components outside the Rust SDK's current coverage.
 | Area | Updates |
 | --- | --- |
 | Agent and tools | Request preparation, turn completion hooks, queue previews, consistent results for aborted tool batches, tool timing, a standalone tool invocation API, and single-object edit arguments |
-| Models and credentials | 1,691 chat models from the verified schema-6 catalog, current thinking and input limits, rotated OAuth token persistence, account-directed Copilot enrollment, direct ChatGPT sign-in, Meta device sign-in, and credential resolution on each SDK request |
+| Models and credentials | 1,747 chat models from the verified schema-6 catalog, current thinking and input limits, rotated OAuth token persistence, account-directed Copilot enrollment, direct ChatGPT sign-in, Meta device sign-in, and credential resolution on each SDK request |
 | Provider streaming | Streamed tool calls retain parse errors, SSE preserves arbitrary chunk boundaries, Anthropic and OpenAI HTTP hooks see rejected requests, OpenRouter billed totals are preserved, and model adapters honor current reasoning, caching and tool capabilities |
 | Storage | JSONL discovery reads headers, new sessions become visible atomically, and SQLite discovery skips unreadable metadata while opening a specific session reports errors |
 | Telemetry | Trace context propagation and links, counters and histograms, queries over the in-memory trace and metric store, and chronological trace rendering |

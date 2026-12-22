@@ -465,3 +465,139 @@ async fn done_reason_tracks_the_stop_reason() {
         })
     ));
 }
+
+fn strict_tools_context() -> pi_core::Context {
+    use pi_core::tool::{ConstrainedSampling, ConstrainedSamplingConfig, StrictMode, Tool};
+
+    let tools = [
+        ("preferred", StrictMode::Prefer),
+        ("required", StrictMode::Require),
+    ]
+    .into_iter()
+    .map(|(name, strict)| {
+        let mut tool = Tool::no_params(name, "A test tool");
+        tool.constrained_sampling = Some(ConstrainedSampling::Config(
+            ConstrainedSamplingConfig::JsonSchema { strict },
+        ));
+        tool
+    })
+    .collect();
+    user_context("Call a tool.").with_tools(tools)
+}
+
+async fn assert_preferred_strict_requests(server: &wiremock::MockServer, expected: &[bool]) {
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), expected.len());
+    for (request, strict) in requests.iter().zip(expected) {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(body["tools"][0]["strict"].as_bool(), strict.then_some(true));
+        assert_eq!(body["tools"][1]["strict"], true);
+    }
+}
+
+#[tokio::test]
+async fn unsupported_schema_retries_only_preferred_tools_and_remembers_the_fallback() {
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "type": "error",
+            "error": {
+                "type": "invalid_request_error",
+                "message": "property 'nullable' is not supported, because it is not a JSON Schema keyword"
+            }
+        })))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(fixture("text.sse"), "text/event-stream"),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let client = api();
+    let model = with_compat(
+        model(&server.uri()),
+        pi_core::ModelCompat {
+            supports_strict_tools: Some(true),
+            ..Default::default()
+        },
+    );
+    let context = strict_tools_context();
+    let mut options = options_with_key();
+    options.session_id = Some("schema-rejection".into());
+    let first = drain(client.stream(&model, &context, &options).await.unwrap()).await;
+    assert_eq!(
+        terminal(&first).stop_reason,
+        StopReason::Stop,
+        "{:?}",
+        terminal(&first).error_message
+    );
+    let diagnostic = &terminal(&first).diagnostics.as_ref().unwrap()[0];
+    assert_eq!(diagnostic.code, "anthropic_strict_tools_fallback");
+    assert_eq!(
+        diagnostic.detail.as_ref().unwrap()["reason"],
+        "strict_tool_schema_unsupported"
+    );
+    let second = drain(client.stream(&model, &context, &options).await.unwrap()).await;
+    assert_eq!(terminal(&second).stop_reason, StopReason::Stop);
+    assert_preferred_strict_requests(&server, &[true, false, false]).await;
+}
+
+#[tokio::test]
+async fn schema_enforcement_failure_is_retryable_and_disables_preferred_strict_tools() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    let failed = fixture("text.sse").replace("end_turn", "schema_enforcement_failed");
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(failed, "text/event-stream"))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(fixture("text.sse"), "text/event-stream"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = api();
+    let model = with_compat(
+        model(&server.uri()),
+        pi_core::ModelCompat {
+            supports_strict_tools: Some(true),
+            ..Default::default()
+        },
+    );
+    let context = strict_tools_context();
+    let mut options = options_with_key();
+    options.session_id = Some("schema-enforcement".into());
+    let events = drain(client.stream(&model, &context, &options).await.unwrap()).await;
+    let error = terminal(&events);
+    assert_eq!(error.stop_reason, StopReason::Error);
+    assert_eq!(
+        error.raw_stop_reason.as_deref(),
+        Some("schema_enforcement_failed"),
+        "{:?}",
+        error.error_message
+    );
+    assert!(pi_http::is_retryable_assistant_error(error));
+    let retried = drain(client.stream(&model, &context, &options).await.unwrap()).await;
+    assert_eq!(terminal(&retried).stop_reason, StopReason::Stop);
+    assert_preferred_strict_requests(&server, &[true, false]).await;
+}

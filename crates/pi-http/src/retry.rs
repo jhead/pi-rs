@@ -317,6 +317,7 @@ const RETRYABLE_PROVIDER_ERROR_PATTERNS: &[&str] = &[
     "timed? out",
     "timeout",
     "terminated",
+    "schema_enforcement_failed",
     "websocket.?closed",
     "websocket.?error",
     "websocket.?connection.?limit.?reached",

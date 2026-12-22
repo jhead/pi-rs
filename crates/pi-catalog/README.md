@@ -7,10 +7,10 @@ Port of `packages/ai/src/{models,models-store,model-catalog}.ts` and
 
 | | |
 |---|---|
-| Embedded models | **1,691** across **42** chat provider shards |
+| Embedded models | **1,747** across **42** chat provider shards |
 | Built-in providers | **42** with chat models |
 | Data schema version | 6 |
-| Catalog revision | `sha256-06f4aa900bf508b51715f729198d49f942a0f4e07cfb4b628bf28c00d32b371b` |
+| Catalog revision | `sha256-109c544c66d7ceeec93957d423b614d61b72d4973edd8f45ca67ebeb7c090fb3` |
 
 ## What this crate does
 
@@ -69,10 +69,11 @@ Copy the hydrated shards for the providers already present in
 `crates/pi-catalog/data/`. When upstream ships additional providers, use its
 `groupProviderModelData` and `createModelDataManifest` helpers from
 `packages/ai/scripts/model-data.ts` to build the manifest over the vendored
-shards. For 1.10.0, the upstream Google AI Ultra shard stays out of this set
+shards. The upstream Google AI Ultra shard stays out of this set
 until its adapter is supported. Run `cargo test -p pi-catalog` after copying.
-The registry exposes chat entries. Hydration uses the Unix epoch for the
-manifest timestamp because the published artifact has no generation timestamp.
+The registry exposes chat entries. The 1.11.0 refresh uses the verified
+GitHub source release archive and preserves the generated manifest timestamp.
+Hydrating the revision JSON directly uses the Unix epoch timestamp.
 
 Notes:
 
