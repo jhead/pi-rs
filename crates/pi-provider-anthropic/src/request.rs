@@ -11,7 +11,7 @@ use pi_core::content::{AssistantContent, InputContent};
 use pi_core::message::{Message, ToolResultMessage};
 use pi_core::model::{CacheRetention, Model, ModelCompat};
 use pi_core::options::{ProviderEnv, StreamOptions};
-use pi_core::tool::{Context, Tool};
+use pi_core::tool::{ConstrainedSampling, ConstrainedSamplingConfig, Context, StrictMode, Tool};
 use pi_core::AiError;
 
 use crate::deferred_tools::split_deferred_tools;
@@ -584,14 +584,29 @@ fn convert_tools(
     supports_strict_tools: bool,
     cache_control: Option<&Value>,
     defer_loading: bool,
-) -> Result<Vec<Value>, AiError> {
+    disable_preferred_strict_tools: bool,
+) -> Result<(Vec<Value>, bool), AiError> {
     let mut out = Vec::with_capacity(tools.len());
+    let mut has_preferred_strict_tools = false;
     for (index, tool) in tools.iter().enumerate() {
-        let strict = resolve_strict_sampling_with(
-            tool,
-            supports_strict_tools,
-            Some(unsupported_strict_keyword),
-        )?;
+        let preferred = matches!(
+            &tool.constrained_sampling,
+            Some(ConstrainedSampling::Config(
+                ConstrainedSamplingConfig::JsonSchema {
+                    strict: StrictMode::Prefer,
+                }
+            ))
+        );
+        let strict = if preferred && disable_preferred_strict_tools {
+            None
+        } else {
+            resolve_strict_sampling_with(
+                tool,
+                supports_strict_tools,
+                Some(unsupported_strict_keyword),
+            )?
+        };
+        has_preferred_strict_tools |= preferred && strict == Some(true);
         let parameters = json_schema_tool_parameters(tool, strict);
         let legacy = legacy_input_schema(&parameters);
         let input_schema = if strict == Some(true) {
@@ -630,7 +645,7 @@ fn convert_tools(
         }
         out.push(Value::Object(entry));
     }
-    Ok(out)
+    Ok((out, has_preferred_strict_tools))
 }
 
 /// The fully built `messages.create` body.
@@ -648,6 +663,18 @@ pub fn build_params(
     options: &StreamOptions,
     anthropic: &AnthropicOptions,
 ) -> Result<BuiltRequest, AiError> {
+    build_params_with_strict_fallback(model, context, is_oauth, options, anthropic, false)
+        .map(|(request, _)| request)
+}
+
+pub(crate) fn build_params_with_strict_fallback(
+    model: &Model,
+    context: &Context,
+    is_oauth: bool,
+    options: &StreamOptions,
+    anthropic: &AnthropicOptions,
+    disable_preferred_strict_tools: bool,
+) -> Result<(BuiltRequest, bool), AiError> {
     let compat = anthropic_compat(model);
     let claude_code_tool_names = use_claude_code_tool_names(options, is_oauth);
     let (_, cache_control) =
@@ -741,8 +768,9 @@ pub fn build_params(
         }
     }
 
+    let mut has_preferred_strict_tools = false;
     if !immediate_tools.is_empty() || !deferred_tools.is_empty() {
-        let mut tools = convert_tools(
+        let (mut tools, immediate_preferred) = convert_tools(
             &immediate_tools,
             normalize_tool_name.as_ref(),
             compat.supports_eager_tool_input_streaming,
@@ -753,15 +781,19 @@ pub fn build_params(
                 None
             },
             false,
+            disable_preferred_strict_tools,
         )?;
-        tools.extend(convert_tools(
+        let (deferred, deferred_preferred) = convert_tools(
             &deferred_tools,
             normalize_tool_name.as_ref(),
             compat.supports_eager_tool_input_streaming,
             compat.supports_strict_tools,
             None,
             true,
-        )?);
+            disable_preferred_strict_tools,
+        )?;
+        tools.extend(deferred);
+        has_preferred_strict_tools = immediate_preferred || deferred_preferred;
         params.insert("tools".into(), Value::Array(tools));
     }
 
@@ -817,10 +849,13 @@ pub fn build_params(
         beta_features.push(INTERLEAVED_THINKING_BETA.to_string());
     }
 
-    Ok(BuiltRequest {
-        body: Value::Object(params),
-        beta_features,
-    })
+    Ok((
+        BuiltRequest {
+            body: Value::Object(params),
+            beta_features,
+        },
+        has_preferred_strict_tools,
+    ))
 }
 
 /// `model.thinkingLevelMap.off === null` marks a model that rejects

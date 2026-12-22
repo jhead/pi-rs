@@ -9,8 +9,8 @@
 //! [`ApiClient::stream`]. They are encoded in the returned stream as an `Error`
 //! event carrying an `AssistantMessage` with `stop_reason` `Error`/`Aborted`.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -21,21 +21,23 @@ use pi_core::content::{AssistantContent, TextContent, ThinkingContent, ToolCall}
 use pi_core::event::{
     AssistantMessageEvent, AssistantMessageEventSink, AssistantMessageEventStream,
 };
-use pi_core::message::{AssistantMessage, StopReason};
+use pi_core::message::{
+    now_ms, AssistantMessage, AssistantMessageDiagnostic, DiagnosticSeverity, StopReason,
+};
 use pi_core::model::{Model, ThinkingLevel};
 use pi_core::options::{ProviderHeaders, SimpleStreamOptions, StreamOptions};
 use pi_core::tool::Context;
 use pi_core::{AiError, DoneReason, ErrorReason};
 
-use pi_http::client::{JsonRequest, SseResponse};
-use pi_http::{HttpClient, RetryPolicy};
+use pi_http::client::JsonRequest;
+use pi_http::{HttpClient, HttpError, RetryPolicy};
 
 use crate::options::{
     use_claude_code_tool_names, AnthropicEffort, AnthropicOptions, CLAUDE_CODE_TOOL_NAMES,
 };
 use crate::request::{
-    anthropic_compat, build_params, cache_control_for, from_claude_code_name, is_oauth_token,
-    CLAUDE_CODE_VERSION,
+    anthropic_compat, build_params_with_strict_fallback, cache_control_for, from_claude_code_name,
+    is_oauth_token, CLAUDE_CODE_VERSION,
 };
 use crate::ANTHROPIC_MESSAGES_API;
 use pi_http::json_parse::{parse_json_with_repair, parse_streaming_json_object};
@@ -46,6 +48,8 @@ use pi_provider_common::simple_options::{
 };
 
 const ANTHROPIC_VERSION: &str = "2023-06-01";
+const SCHEMA_ENFORCEMENT_FAILED: &str = "schema_enforcement_failed";
+const MAX_STRICT_REJECTIONS: usize = 10_000;
 const MESSAGE_EVENTS: [&str; 6] = [
     "message_start",
     "message_delta",
@@ -60,6 +64,7 @@ const MESSAGE_EVENTS: [&str; 6] = [
 pub struct AnthropicMessagesApi {
     http: Arc<HttpClient>,
     claude_code_tool_names: bool,
+    strict_rejections: Arc<Mutex<VecDeque<String>>>,
 }
 
 impl Default for AnthropicMessagesApi {
@@ -76,10 +81,7 @@ impl std::fmt::Debug for AnthropicMessagesApi {
 
 impl AnthropicMessagesApi {
     pub fn new() -> Self {
-        Self {
-            http: HttpClient::shared(),
-            claude_code_tool_names: true,
-        }
+        Self::with_http_client(HttpClient::shared())
     }
 
     /// Use a caller-provided HTTP client (proxy settings, timeouts, test doubles).
@@ -87,6 +89,7 @@ impl AnthropicMessagesApi {
         Self {
             http,
             claude_code_tool_names: true,
+            strict_rejections: Arc::default(),
         }
     }
 
@@ -95,6 +98,40 @@ impl AnthropicMessagesApi {
     pub fn with_claude_code_tool_names(mut self, enabled: bool) -> Self {
         self.claude_code_tool_names = enabled;
         self
+    }
+
+    fn preferred_strict_tools_rejected(&self, session_id: Option<&str>) -> bool {
+        session_id.is_some_and(|id| {
+            self.strict_rejections
+                .lock()
+                .expect("rejection cache lock")
+                .iter()
+                .any(|session| session == id)
+        })
+    }
+
+    fn record_strict_rejection(
+        &self,
+        session_id: Option<&str>,
+        output: &mut AssistantMessage,
+        reason: &str,
+    ) {
+        if let Some(id) = session_id {
+            let mut sessions = self.strict_rejections.lock().expect("rejection cache lock");
+            if !sessions.iter().any(|session| session == id) {
+                if sessions.len() == MAX_STRICT_REJECTIONS {
+                    sessions.pop_front();
+                }
+                sessions.push_back(id.to_owned());
+            }
+        }
+        output.push_diagnostic(AssistantMessageDiagnostic {
+            code: "anthropic_strict_tools_fallback".into(),
+            message: "Claude rejected preferred strict tools".into(),
+            severity: Some(DiagnosticSeverity::Warning),
+            detail: Some(serde_json::json!({ "reason": reason })),
+            timestamp: Some(now_ms()),
+        });
     }
 }
 
@@ -111,7 +148,7 @@ impl ApiClient for AnthropicMessagesApi {
         options: &StreamOptions,
     ) -> Result<AssistantMessageEventStream, AiError> {
         let (sink, stream) = AssistantMessageEventStream::channel(64);
-        let http = self.http.clone();
+        let adapter = self.clone();
         let model = model.clone();
         let context = context.clone();
         let mut options = options.clone();
@@ -122,7 +159,7 @@ impl ApiClient for AnthropicMessagesApi {
                 .or_insert(Value::Bool(false));
         }
         tokio::spawn(async move {
-            run_stream(http, model, context, options, sink).await;
+            run_stream(adapter, model, context, options, sink).await;
         });
         Ok(stream)
     }
@@ -305,14 +342,14 @@ fn messages_url(base_url: &str) -> String {
 
 /// Producer side of [`ApiClient::stream`].
 async fn run_stream(
-    http: Arc<HttpClient>,
+    adapter: AnthropicMessagesApi,
     model: Model,
     context: Context,
     options: StreamOptions,
     sink: AssistantMessageEventSink,
 ) {
     let mut state = StreamState::new(&model);
-    if let Err(message) = execute(&http, &model, &context, &options, &sink, &mut state).await {
+    if let Err(message) = execute(&adapter, &model, &context, &options, &sink, &mut state).await {
         let reason = if options.request.is_aborted() {
             ErrorReason::Aborted
         } else {
@@ -330,7 +367,7 @@ async fn run_stream(
 
 /// The happy path. Any `Err(message)` becomes the stream's `Error` event.
 async fn execute(
-    http: &HttpClient,
+    adapter: &AnthropicMessagesApi,
     model: &Model,
     context: &Context,
     options: &StreamOptions,
@@ -348,41 +385,61 @@ async fn execute(
     let is_oauth = api_key.as_deref().is_some_and(is_oauth_token);
     let claude_code_tool_names = use_claude_code_tool_names(options, is_oauth);
 
-    let built =
-        build_params(model, context, is_oauth, options, &anthropic).map_err(|err| err.message())?;
-    let mut body = built.body;
-    if let Some(on_payload) = &options.request.on_payload {
-        if let Some(replacement) = on_payload(&body, model) {
-            body = replacement;
-        }
-    }
-
-    let headers = build_headers(
-        model,
-        options,
-        api_key.as_deref(),
-        is_oauth,
-        &built.beta_features,
-    );
-    let request = JsonRequest::post(messages_url(&model.base_url), body)
-        .signal(options.request.signal.clone())
-        .timeout_ms(options.request.timeout_ms);
-    let request = JsonRequest { headers, ..request };
-
     let policy = RetryPolicy {
         max_attempts: options.request.max_retries.unwrap_or(0) + 1,
         max_server_delay_ms: options.request.max_retry_delay_ms.unwrap_or(60_000),
         ..Default::default()
     };
-    let response: SseResponse = pi_provider_common::transport::open_sse(
-        http,
-        request,
-        &policy,
-        model,
-        options.request.on_response.as_ref(),
-    )
-    .await
-    .map_err(|err| AiError::from(err).message())?;
+    let session_id = options.session_id.as_deref();
+    let mut disable_preferred = adapter.preferred_strict_tools_rejected(session_id);
+    let (response, has_preferred_strict_tools) = loop {
+        let (built, has_preferred) = build_params_with_strict_fallback(
+            model,
+            context,
+            is_oauth,
+            options,
+            &anthropic,
+            disable_preferred,
+        )
+        .map_err(|err| err.message())?;
+        let mut body = built.body;
+        if let Some(on_payload) = &options.request.on_payload {
+            if let Some(replacement) = on_payload(&body, model) {
+                body = replacement;
+            }
+        }
+
+        let headers = build_headers(
+            model,
+            options,
+            api_key.as_deref(),
+            is_oauth,
+            &built.beta_features,
+        );
+        let request = JsonRequest::post(messages_url(&model.base_url), body)
+            .signal(options.request.signal.clone())
+            .timeout_ms(options.request.timeout_ms);
+        let request = JsonRequest { headers, ..request };
+        match pi_provider_common::transport::open_sse(
+            &adapter.http,
+            request,
+            &policy,
+            model,
+            options.request.on_response.as_ref(),
+        )
+        .await
+        {
+            Ok(response) => break (response, has_preferred),
+            Err(error) => {
+                let Some(reason) = strict_tool_rejection_reason(&error).filter(|_| has_preferred)
+                else {
+                    return Err(AiError::from(error).message());
+                };
+                disable_preferred = true;
+                adapter.record_strict_rejection(session_id, &mut state.output, reason);
+            }
+        }
+    };
 
     sink.send(AssistantMessageEvent::Start {
         partial: state.output.clone(),
@@ -431,6 +488,12 @@ async fn execute(
     }
     if options.request.is_aborted() {
         return Err("Request was aborted".to_string());
+    }
+
+    if has_preferred_strict_tools
+        && state.output.raw_stop_reason.as_deref() == Some(SCHEMA_ENFORCEMENT_FAILED)
+    {
+        adapter.record_strict_rejection(session_id, &mut state.output, SCHEMA_ENFORCEMENT_FAILED);
     }
 
     let done_reason = match state.output.stop_reason {
@@ -782,6 +845,35 @@ impl StreamState {
     }
 }
 
+fn strict_tool_rejection_reason(error: &HttpError) -> Option<&'static str> {
+    let HttpError::Status {
+        status: 400,
+        body: Some(body),
+        message,
+        ..
+    } = error
+    else {
+        return None;
+    };
+    if body.pointer("/error/type").and_then(Value::as_str) != Some("invalid_request_error") {
+        return None;
+    }
+    if [
+        "The compiled grammar is too large",
+        "Too many strict tools (",
+        "Schemas contains too many parameters with union types (",
+    ]
+    .iter()
+    .any(|pattern| message.contains(pattern))
+    {
+        Some("strict_tool_limits_exceeded")
+    } else if message.contains("is not supported, because it is not a JSON Schema keyword") {
+        Some("strict_tool_schema_unsupported")
+    } else {
+        None
+    }
+}
+
 fn map_stop_reason(
     reason: &str,
     stop_details: Option<&Value>,
@@ -806,6 +898,12 @@ fn map_stop_reason(
         "sensitive" => (
             StopReason::Error,
             Some("Provider stopped with: sensitive".to_string()),
+        ),
+        SCHEMA_ENFORCEMENT_FAILED => (
+            StopReason::Error,
+            Some(format!(
+                "Claude's output did not match a strict schema ({SCHEMA_ENFORCEMENT_FAILED})"
+            )),
         ),
         other => return Err(format!("Unhandled stop reason: {other}")),
     })

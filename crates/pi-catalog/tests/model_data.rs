@@ -291,7 +291,7 @@ fn baseten_registers_glm_52_as_a_reasoning_model() {
     assert_eq!(model.base_url, "https://inference.baseten.co/v1");
     assert!(model.reasoning);
     assert_eq!(model.context_window, 1_048_576);
-    assert_eq!(model.max_tokens, 262_144);
+    assert_eq!(model.max_tokens, 131_072);
     assert_eq!(model.input, vec![Modality::Text]);
 
     let compat = model.compat.expect("compat");
@@ -409,8 +409,7 @@ fn openai_grammar_tools_binds_to_its_field() {
 fn manifest_metadata_is_available() {
     assert_eq!(builtin_model_data_schema_version(), 6);
     let generated_at = builtin_model_data_generated_at().expect("generatedAt");
-    // The pinned release artifact has no timestamp. Upstream uses a fixed stamp.
-    assert_eq!(generated_at, "1970-01-01T00:00:00.000Z");
+    assert_eq!(generated_at, "2026-12-21T21:54:13.529Z");
 }
 
 #[test]
@@ -421,4 +420,19 @@ fn catalog_preserves_input_limits_and_cache_lifetimes() {
         model.input_limits.unwrap().max_request_bytes,
         Some(33_554_432)
     );
+}
+
+#[test]
+fn pi_1_11_catalog_exposes_claude_5_6_and_astra() {
+    for id in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+        let model = builtin_model("anthropic", id).expect("Claude 5.6 model");
+        assert!(model
+            .supported_thinking_levels()
+            .contains(&pi_core::ModelThinkingLevel::Max));
+        assert_eq!(model.compat.unwrap().supports_strict_tools, Some(true));
+    }
+    for provider in ["openai", "openai-codex"] {
+        let model = builtin_model(provider, "gpt-6.3-astra").expect("GPT-6.3 Astra");
+        assert_eq!(model.rates_for(272_001).input, 16.0);
+    }
 }
