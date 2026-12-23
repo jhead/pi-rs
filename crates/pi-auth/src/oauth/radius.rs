@@ -41,6 +41,11 @@ pub fn normalize_radius_gateway_url(value: &str) -> String {
     with_scheme.trim_end_matches('/').to_string()
 }
 
+fn trusted_http_url(value: &str) -> Option<String> {
+    let url = url::Url::parse(value).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.to_string())
+}
+
 /// An OAuth error response, kept structured so device polling can branch on
 /// `error` instead of matching on a message.
 #[derive(Debug, Clone)]
@@ -312,11 +317,20 @@ impl RadiusOAuth {
                 "Radius OAuth device authorization response is missing required fields",
             ));
         };
+        let verification_uri = trusted_http_url(&verification_uri).ok_or_else(|| {
+            AuthError::oauth(
+                "Untrusted verification_uri in Radius OAuth device authorization response",
+            )
+        })?;
+        let verification_uri_complete = str_field(&json, "verification_uri_complete")
+            .as_deref()
+            .and_then(trusted_http_url);
         let interval = num_field(&json, "interval");
 
         ctx.emit(AuthEvent::DeviceCode(DeviceCode {
             user_code,
             verification_uri,
+            verification_uri_complete,
             interval_seconds: interval.map(|i| i as u64),
             expires_in_seconds: Some(expires_in as u64),
         }));

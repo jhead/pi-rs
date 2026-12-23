@@ -205,6 +205,9 @@ pub struct AuthInfoLink {
 pub struct DeviceCode {
     pub user_code: String,
     pub verification_uri: String,
+    /// The verification address with the code filled in, when supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_uri_complete: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interval_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -283,6 +286,13 @@ pub struct SelectPrompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_code_without_complete_uri_keeps_its_wire_shape() {
+        let json = r#"{"type":"device_code","userCode":"ABCD","verificationUri":"https://x.io"}"#;
+        let event: AuthEvent = serde_json::from_str(json).unwrap();
+        assert_eq!(serde_json::to_string(&event).unwrap(), json);
+    }
 
     #[test]
     fn api_key_credential_matches_the_typescript_wire_shape() {

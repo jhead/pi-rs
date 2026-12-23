@@ -110,7 +110,7 @@ before a refresh or offline restore. The coding agent's startup model
 discovery, fallback policy, and CLI changes remain in the application.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/51c98db77b1f2376248cbe1a8bdb90be592b6ac3...1fdd6b30f28f8a10faf44585750d6af40b6e3f3d)
 
-The latest review covers the next 101 commits through
+The following review covers the next 101 commits through
 `5f7ccdf287f12a752c297442c12deca330499c37`, including Pi 1.11.0. The
 verified source release supplies the new catalog, including Claude Opus
 and Sonnet 5.6, GPT-6.3 Astra, and Gemini Helium for Google Generative AI.
@@ -120,6 +120,17 @@ Google AI Ultra remain deferred. Upstream restricted app-specific
 User-Agent tokens to first-party services. Shared client identity and the
 Pi Roam packaging changes stay outside this port.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/1fdd6b30f28f8a10faf44585750d6af40b6e3f3d...5f7ccdf287f12a752c297442c12deca330499c37)
+
+The latest review covers the next 43 commits through
+`24110871cb139a4a4cfb77fcec32cc6ceb147708`. Radius device authorization emits the
+optional `verificationUriComplete` for valid HTTP or HTTPS addresses.
+Hosts can sort provider lists by upstream preference without loading the
+catalog. Local shell timeouts count from spawn. Shell exit diagnostics for
+background pipe holders remain deferred because the Rust shell uses a
+bounded post-exit drain. Google AI Ultra and Bedrock remain deferred. The
+Pi Roam provider picker, Chord plugins, remote environment launcher, and
+coding agent's Radius MCP prompt belong to their respective applications.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/5f7ccdf287f12a752c297442c12deca330499c37...24110871cb139a4a4cfb77fcec32cc6ceb147708)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's

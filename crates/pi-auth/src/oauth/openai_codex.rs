@@ -302,6 +302,7 @@ impl OpenAICodexOAuth {
         ctx.emit(AuthEvent::DeviceCode(DeviceCode {
             user_code: device.user_code.clone(),
             verification_uri: self.device_verification_uri(),
+            verification_uri_complete: None,
             interval_seconds: Some(device.interval_seconds as u64),
             expires_in_seconds: Some(DEVICE_CODE_TIMEOUT_SECONDS as u64),
         }));

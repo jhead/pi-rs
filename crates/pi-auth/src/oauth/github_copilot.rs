@@ -546,6 +546,7 @@ impl OAuthFlow for GitHubCopilotOAuth {
         ctx.emit(AuthEvent::DeviceCode(DeviceCode {
             user_code: device.user_code.clone(),
             verification_uri: device.verification_uri.clone(),
+            verification_uri_complete: None,
             interval_seconds: device.interval.map(|i| i as u64),
             expires_in_seconds: Some(device.expires_in as u64),
         }));

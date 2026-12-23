@@ -3,7 +3,7 @@
 
 mod support;
 
-use pi_auth::{OAuthCredential, OAuthFlow, OAuthHttp, RadiusOAuth};
+use pi_auth::{AuthEvent, OAuthCredential, OAuthFlow, OAuthHttp, RadiusOAuth};
 use pi_core::message::now_ms;
 use pi_core::options::AbortSignal;
 use serde_json::json;
@@ -17,19 +17,23 @@ fn flow(server: &MockServer) -> RadiusOAuth {
     RadiusOAuth::new(OAuthHttp::default(), "Radius", server.uri())
 }
 
-async fn mount_device_authorization(server: &MockServer) {
+async fn mount_device_authorization(server: &MockServer, complete_uri: Option<&str>) {
+    let mut response = json!({
+        "device_code": "device-code-123",
+        "user_code": "ABCD-1234",
+        "verification_uri": "https://gateway.example.com/device",
+        // Clamped to the poller's one-second floor.
+        "interval": 1,
+        "expires_in": 600,
+    });
+    if let Some(complete_uri) = complete_uri {
+        response["verification_uri_complete"] = json!(complete_uri);
+    }
     Mock::given(method("POST"))
         .and(path("/v1/oauth/device"))
         .and(body_string_contains("client_id=pi-gateway"))
         .and(body_string_contains("scope=gateway+offline_access"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "device_code": "device-code-123",
-            "user_code": "ABCD-1234",
-            "verification_uri": "https://gateway.example.com/device",
-            // Clamped to the poller's one-second floor.
-            "interval": 1,
-            "expires_in": 600,
-        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response))
         .expect(1)
         .mount(server)
         .await;
@@ -45,7 +49,8 @@ async fn uses_gateway_endpoints_directly_for_device_login() {
         .expect(0)
         .mount(&server)
         .await;
-    mount_device_authorization(&server).await;
+    let complete_uri = "https://gateway.example.com/device?code=ABCD-1234";
+    mount_device_authorization(&server, Some(complete_uri)).await;
 
     Mock::given(method("POST"))
         .and(path("/v1/oauth/token"))
@@ -104,7 +109,18 @@ async fn uses_gateway_endpoints_directly_for_device_login() {
 
     let recorded = interaction.recorded();
     assert_eq!(recorded.device_codes.len(), 1);
-    assert_eq!(recorded.device_codes[0].user_code, "ABCD-1234");
+    let event = AuthEvent::DeviceCode(recorded.device_codes[0].clone());
+    assert_eq!(
+        serde_json::to_value(event).unwrap(),
+        json!({
+            "type": "device_code",
+            "userCode": "ABCD-1234",
+            "verificationUri": "https://gateway.example.com/device",
+            "verificationUriComplete": complete_uri,
+            "intervalSeconds": 1,
+            "expiresInSeconds": 600,
+        })
+    );
     assert_eq!(
         recorded.prompts,
         vec!["select: Sign in to Radius:".to_string()]
@@ -114,25 +130,29 @@ async fn uses_gateway_endpoints_directly_for_device_login() {
 #[tokio::test]
 async fn a_denied_device_authorization_fails_the_login() {
     let server = MockServer::start().await;
-    mount_device_authorization(&server).await;
+    mount_device_authorization(&server, Some("file:///tmp/radius-code")).await;
     Mock::given(method("POST"))
         .and(path("/v1/oauth/token"))
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({ "error": "access_denied" })))
         .mount(&server)
         .await;
 
-    let (_interaction, ctx) = TestInteraction::new()
+    let (interaction, ctx) = TestInteraction::new()
         .with_select("device-code")
         .into_context();
     let error = flow(&server).login(&ctx).await.unwrap_err();
 
     assert!(error.message().contains("denied"));
+    assert_eq!(
+        interaction.recorded().device_codes[0].verification_uri_complete,
+        None
+    );
 }
 
 #[tokio::test]
 async fn an_expired_device_code_fails_the_login() {
     let server = MockServer::start().await;
-    mount_device_authorization(&server).await;
+    mount_device_authorization(&server, None).await;
     Mock::given(method("POST"))
         .and(path("/v1/oauth/token"))
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({ "error": "expired_token" })))

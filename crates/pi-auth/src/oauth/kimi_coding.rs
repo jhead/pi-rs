@@ -363,6 +363,7 @@ impl OAuthFlow for KimiCodingOAuth {
         ctx.emit(AuthEvent::DeviceCode(DeviceCode {
             user_code: device.user_code.clone(),
             verification_uri: device.verification_uri_complete.clone(),
+            verification_uri_complete: None,
             interval_seconds: Some(device.interval_seconds as u64),
             expires_in_seconds: Some(device.expires_in_seconds as u64),
         }));
