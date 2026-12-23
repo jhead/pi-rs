@@ -195,6 +195,7 @@ impl OAuthFlow for XaiOAuth {
                 .verification_uri_complete
                 .clone()
                 .unwrap_or_else(|| device.verification_uri.clone()),
+            verification_uri_complete: None,
             interval_seconds: device.interval_seconds.map(|i| i as u64),
             expires_in_seconds: Some(device.expires_in_seconds as u64),
         }));

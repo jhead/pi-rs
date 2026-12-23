@@ -136,6 +136,7 @@ impl OAuthFlow for MetaOAuth {
         ctx.emit(AuthEvent::DeviceCode(DeviceCode {
             user_code,
             verification_uri,
+            verification_uri_complete: None,
             interval_seconds: interval.map(|v| v as u64),
             expires_in_seconds: expires.map(|v| v as u64),
         }));

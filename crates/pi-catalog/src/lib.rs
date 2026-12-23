@@ -40,6 +40,7 @@ pub mod error;
 pub mod model_catalog;
 pub mod models;
 pub mod models_store;
+pub mod preferred_providers;
 pub mod providers;
 pub mod registry;
 
@@ -53,6 +54,9 @@ pub use models::{
     rates_for_usage, supports_thinking, EXTENDED_THINKING_LEVELS,
 };
 pub use models_store::{InMemoryModelsStore, ModelsStore, ModelsStoreEntry};
+pub use preferred_providers::{
+    is_preferred_provider, sort_providers_for_display, PREFERRED_PROVIDER_IDS,
+};
 pub use providers::{
     builtin_provider, builtin_providers, ApiKeyAuthInfo, OAuthAuthInfo, Provider, ProviderAuth,
 };

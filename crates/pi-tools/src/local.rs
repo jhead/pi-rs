@@ -731,6 +731,8 @@ impl Shell for LocalShell {
         let mut child = cmd
             .spawn()
             .map_err(|e| ExecutionError::new(ExecutionErrorCode::SpawnError, e.to_string()))?;
+        // Upstream starts the deadline at spawn, before setting up output capture.
+        let started_at = tokio::time::Instant::now();
         let pid = child.id().unwrap_or(0);
         if pid != 0 {
             self.active_pids.lock().insert(pid);
@@ -762,7 +764,9 @@ impl Shell for LocalShell {
 
         let timeout_fut = async {
             match timeout_ms {
-                Some(ms) => tokio::time::sleep(Duration::from_millis(ms as u64)).await,
+                Some(ms) => {
+                    tokio::time::sleep_until(started_at + Duration::from_millis(ms as u64)).await
+                }
                 None => std::future::pending::<()>().await,
             }
         };
