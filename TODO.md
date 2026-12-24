@@ -121,7 +121,7 @@ User-Agent tokens to first-party services. Shared client identity and the
 Pi Roam packaging changes stay outside this port.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/1fdd6b30f28f8a10faf44585750d6af40b6e3f3d...5f7ccdf287f12a752c297442c12deca330499c37)
 
-The latest review covers the next 43 commits through
+The following review covers the next 43 commits through
 `24110871cb139a4a4cfb77fcec32cc6ceb147708`. Radius device authorization emits the
 optional `verificationUriComplete` for valid HTTP or HTTPS addresses.
 Hosts can sort provider lists by upstream preference without loading the
@@ -131,6 +131,17 @@ bounded post-exit drain. Google AI Ultra and Bedrock remain deferred. The
 Pi Roam provider picker, Chord plugins, remote environment launcher, and
 coding agent's Radius MCP prompt belong to their respective applications.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/5f7ccdf287f12a752c297442c12deca330499c37...24110871cb139a4a4cfb77fcec32cc6ceb147708)
+
+The latest review covers the next 453 commits through
+`a6f957f279b5ae6285b0e72070719d962ba17c20`. Providers size standalone
+compaction summaries using the model and available context, including
+summaries of split turns. The reserve still determines when automatic
+compaction starts. A summary that hits the provider's token limit fails
+without yielding a checkpoint. The model catalog pin is unchanged.
+Upstream reverted the MCP OAuth client changes during this range. The
+Chord install changes, macOS environment daemon fixes, and Pi Roam
+application and test changes apply outside the Rust SDK.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/24110871cb139a4a4cfb77fcec32cc6ceb147708...a6f957f279b5ae6285b0e72070719d962ba17c20)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's

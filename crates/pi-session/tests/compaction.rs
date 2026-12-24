@@ -506,46 +506,31 @@ fn preparation_with(
 }
 
 #[tokio::test]
-async fn clamps_summary_max_tokens_to_the_model_output_cap() {
-    let summarizer = ScriptedSummarizer::new(vec![]);
-    let model = SummarizationModel {
-        context_window: 100_000,
-        max_tokens: 500,
-        reasoning: false,
-    };
-    generate_summary_with_usage(
-        &[user("hi")],
-        summarizer.as_ref(),
-        &model,
-        &GenerateSummaryOptions {
-            reserve_tokens: 16384,
-            custom_instructions: None,
-            previous_summary: None,
-            thinking_level: None,
+async fn leaves_the_compaction_summary_output_limit_to_the_provider() {
+    for max_tokens in [0, 32_000] {
+        let summarizer = ScriptedSummarizer::new(vec![]);
+        let model = SummarizationModel {
+            max_tokens,
+            reasoning: true,
             ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(summarizer.requests()[0].max_tokens, 500);
+        };
+        generate_summary_with_usage(
+            &[user("hi")],
+            summarizer.as_ref(),
+            &model,
+            &GenerateSummaryOptions {
+                reserve_tokens: 1_000,
+                thinking_level: Some("high".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
 
-    // Without a declared cap, 80% of the reserve applies.
-    let summarizer = ScriptedSummarizer::new(vec![]);
-    generate_summary_with_usage(
-        &[user("hi")],
-        summarizer.as_ref(),
-        &SummarizationModel::default(),
-        &GenerateSummaryOptions {
-            reserve_tokens: 16384,
-            custom_instructions: None,
-            previous_summary: None,
-            thinking_level: None,
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(summarizer.requests()[0].max_tokens, 13107);
+        let requests = summarizer.requests();
+        assert_eq!(requests[0].max_tokens_override(), None);
+        assert_eq!(requests[0].thinking_level.as_deref(), Some("high"));
+    }
 }
 
 #[tokio::test]
@@ -665,6 +650,34 @@ async fn maps_aborted_and_failed_summaries_to_errors() {
 }
 
 #[tokio::test]
+async fn refuses_to_persist_a_compaction_summary_cut_off_by_the_token_limit() {
+    let mut partial = ScriptedSummarizer::text("incomplete summary", Usage::default());
+    partial.stop_reason = StopReason::Length;
+    let summarizer = ScriptedSummarizer::new(vec![Ok(partial)]);
+    let preparation = preparation_with(
+        vec![
+            user("earlier message"),
+            assistant("earlier answer", Usage::default()),
+            user("recent message"),
+        ],
+        1,
+    );
+    let error = compact(
+        &preparation,
+        summarizer.as_ref(),
+        &SummarizationModel::default(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(error.code(), "summarization_failed");
+    assert!(error.message.contains("the summary is incomplete"));
+}
+
+#[tokio::test]
 async fn returns_a_compaction_result_with_file_details() {
     let mut call = ToolCall::new("call-1", "read");
     call.arguments.insert("path".into(), json!("/tmp/read-me"));
@@ -777,11 +790,11 @@ async fn combines_usage_across_split_turn_summaries() {
         result.summary
     );
     assert!(result.summary.contains("prefix"));
-    // The turn-prefix request uses half the reserve, the history request 80%.
+    // The provider sizes both history and turn-prefix output budgets.
     let requests = summarizer.requests();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].max_tokens, 13107);
-    assert_eq!(requests[1].max_tokens, 8192);
+    assert_eq!(requests[0].max_tokens_override(), None);
+    assert_eq!(requests[1].max_tokens_override(), None);
     assert!(requests[1].prompt.contains("This is the PREFIX of a turn"));
     // Usage from both calls is summed.
     let combined = result.usage.unwrap();
