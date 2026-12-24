@@ -60,7 +60,7 @@ impl StreamFnSummarizer {
         let mut options = self.options.clone();
         options.stream.cache_retention = Some(CacheRetention::None);
         options.stream.session_id = Some(pi_core::uuidv7());
-        options.stream.max_tokens = u64::try_from(request.max_tokens).ok();
+        options.stream.max_tokens = request.max_tokens_override();
         options.stream.request.signal = request.signal.clone();
         options.reasoning = request
             .thinking_level
@@ -140,7 +140,10 @@ pub fn stream_fn_summarizer(
 ///
 /// Upstream checks `stopReason` on the returned message rather than catching.
 pub fn summary_failed(message: &AssistantMessage) -> bool {
-    matches!(message.stop_reason, StopReason::Error | StopReason::Aborted)
+    matches!(
+        message.stop_reason,
+        StopReason::Error | StopReason::Aborted | StopReason::Length
+    )
 }
 
 #[cfg(test)]
@@ -189,6 +192,27 @@ mod tests {
         let message = summarizer.summarize(&request()).await.unwrap();
         assert_eq!(message.text(), "a summary");
         assert!(!summary_failed(&message));
+    }
+
+    #[test]
+    fn forwards_explicit_output_limits_and_clears_limits_for_provider_sizing() {
+        let script = ScriptedStream::new(vec![]);
+        let mut options = SimpleStreamOptions::default();
+        options.stream.max_tokens = Some(256);
+        let summarizer =
+            StreamFnSummarizer::new(script.into_stream_fn(), mock_model()).with_options(options);
+
+        let mut request = request();
+        assert_eq!(
+            summarizer.request_options(&request).stream.max_tokens,
+            Some(4096)
+        );
+
+        request.max_tokens = 0;
+        request.thinking_level = Some("high".into());
+        let provider_options = summarizer.request_options(&request);
+        assert_eq!(provider_options.stream.max_tokens, None);
+        assert_eq!(provider_options.reasoning, Some(ThinkingLevel::High));
     }
 
     #[tokio::test]

@@ -74,10 +74,20 @@ impl CompactionError {
 pub struct SummarizationRequest {
     pub system_prompt: String,
     pub prompt: String,
+    /// Explicit output limit. Zero lets the provider size the summary.
     pub max_tokens: i64,
     /// `thinkingLevel` when the model supports reasoning and it is not "off".
     pub thinking_level: Option<String>,
     pub signal: Option<AbortSignal>,
+}
+
+impl SummarizationRequest {
+    /// The output limit to pass to a provider, if one was requested.
+    pub fn max_tokens_override(&self) -> Option<u64> {
+        u64::try_from(self.max_tokens)
+            .ok()
+            .filter(|&limit| limit > 0)
+    }
 }
 
 /// The single impure dependency of compaction.
@@ -100,7 +110,7 @@ pub type SummarizerRef = Arc<dyn Summarizer>;
 #[derive(Debug, Clone, PartialEq)]
 pub struct SummarizationModel {
     pub context_window: i64,
-    /// `0` means "no declared limit", matching upstream's `model.maxTokens > 0` check.
+    /// A model's declared output limit. Zero means no declared limit.
     pub max_tokens: i64,
     pub reasoning: bool,
 }
@@ -119,7 +129,7 @@ impl Default for SummarizationModel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CompactionSettings {
     pub enabled: bool,
-    /// Tokens reserved for the summary prompt and its output.
+    /// Remaining context at which automatic compaction starts.
     pub reserve_tokens: i64,
     /// Approximate recent-context tokens to keep after compaction.
     pub keep_recent_tokens: i64,
@@ -646,15 +656,6 @@ pub fn prepare_compaction(
     })
 }
 
-fn bounded_max_tokens(fraction: f64, reserve_tokens: i64, model: &SummarizationModel) -> i64 {
-    let scaled = (fraction * reserve_tokens as f64).floor() as i64;
-    if model.max_tokens > 0 {
-        scaled.min(model.max_tokens)
-    } else {
-        scaled
-    }
-}
-
 fn response_text(message: &AssistantMessage) -> String {
     message
         .content
@@ -683,6 +684,9 @@ pub(crate) fn check_response(
                 .clone()
                 .unwrap_or_else(|| "Unknown error".into())
         ))),
+        StopReason::Length => Err(CompactionError::summarization_failed(format!(
+            "{failed_prefix}: generation hit the token cap and the summary is incomplete"
+        ))),
         _ => Ok(()),
     }
 }
@@ -700,7 +704,7 @@ pub(crate) fn thinking_for(
 /// Everything `generate_summary_with_usage` needs besides the messages.
 #[derive(Debug, Clone, Default)]
 pub struct GenerateSummaryOptions {
-    /// Tokens reserved for the prompt and the model's output.
+    /// Retained for existing callers. The provider now sets the output budget.
     pub reserve_tokens: i64,
     pub signal: Option<AbortSignal>,
     pub custom_instructions: Option<String>,
@@ -717,19 +721,12 @@ pub async fn generate_summary_with_usage(
     options: &GenerateSummaryOptions,
 ) -> Result<(String, Usage), CompactionError> {
     let GenerateSummaryOptions {
-        reserve_tokens,
         signal,
         custom_instructions,
         previous_summary,
         thinking_level,
+        ..
     } = options;
-    let (reserve_tokens, custom_instructions, previous_summary, thinking_level) = (
-        *reserve_tokens,
-        custom_instructions.as_deref(),
-        previous_summary.as_deref(),
-        thinking_level.as_deref(),
-    );
-    let max_tokens = bounded_max_tokens(0.8, reserve_tokens, model);
     let mut base_prompt = if previous_summary.is_some() {
         UPDATE_SUMMARIZATION_PROMPT.to_string()
     } else {
@@ -751,8 +748,10 @@ pub async fn generate_summary_with_usage(
         .summarize(&SummarizationRequest {
             system_prompt: SUMMARIZATION_SYSTEM_PROMPT.into(),
             prompt,
-            max_tokens,
-            thinking_level: thinking_for(model, thinking_level),
+            // Upstream leaves output sizing to the provider so high thinking
+            // levels have room to finish the summary (Pi #13546).
+            max_tokens: 0,
+            thinking_level: thinking_for(model, thinking_level.as_deref()),
             signal: signal.clone(),
         })
         .await?;
@@ -764,7 +763,6 @@ async fn generate_turn_prefix_summary(
     messages: &[AgentMessage],
     summarizer: &dyn Summarizer,
     model: &SummarizationModel,
-    reserve_tokens: i64,
     signal: Option<AbortSignal>,
     thinking_level: Option<&str>,
 ) -> Result<(String, Usage), CompactionError> {
@@ -773,7 +771,7 @@ async fn generate_turn_prefix_summary(
         .summarize(&SummarizationRequest {
             system_prompt: SUMMARIZATION_SYSTEM_PROMPT.into(),
             prompt: format!("<conversation>\n{conversation_text}\n</conversation>\n\n{TURN_PREFIX_SUMMARIZATION_PROMPT}"),
-            max_tokens: bounded_max_tokens(0.5, reserve_tokens, model),
+            max_tokens: 0,
             thinking_level: thinking_for(model, thinking_level),
             signal,
         })
@@ -805,11 +803,11 @@ pub async fn compact(
                     summarizer,
                     model,
                     &GenerateSummaryOptions {
-                        reserve_tokens: preparation.settings.reserve_tokens,
                         signal: signal.clone(),
                         custom_instructions: custom_instructions.map(str::to_string),
                         previous_summary: preparation.previous_summary.clone(),
                         thinking_level: thinking_level.map(str::to_string),
+                        ..Default::default()
                     },
                 )
                 .await?;
@@ -820,7 +818,6 @@ pub async fn compact(
                 &preparation.turn_prefix_messages,
                 summarizer,
                 model,
-                preparation.settings.reserve_tokens,
                 signal,
                 thinking_level,
             )
@@ -839,11 +836,11 @@ pub async fn compact(
                 summarizer,
                 model,
                 &GenerateSummaryOptions {
-                    reserve_tokens: preparation.settings.reserve_tokens,
                     signal,
                     custom_instructions: custom_instructions.map(str::to_string),
                     previous_summary: preparation.previous_summary.clone(),
                     thinking_level: thinking_level.map(str::to_string),
+                    ..Default::default()
                 },
             )
             .await?
