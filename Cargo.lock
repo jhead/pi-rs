@@ -1462,6 +1462,7 @@ dependencies = [
  "parking_lot",
  "pi-core",
  "pi-session",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

@@ -132,7 +132,7 @@ Pi Roam provider picker, Chord plugins, remote environment launcher, and
 coding agent's Radius MCP prompt belong to their respective applications.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/5f7ccdf287f12a752c297442c12deca330499c37...24110871cb139a4a4cfb77fcec32cc6ceb147708)
 
-The latest review covers the next 453 commits through
+The following review covers the next 453 commits through
 `a6f957f279b5ae6285b0e72070719d962ba17c20`. Providers size standalone
 compaction summaries using the model and available context, including
 summaries of split turns. The reserve still determines when automatic
@@ -142,6 +142,17 @@ Upstream reverted the MCP OAuth client changes during this range. The
 Chord install changes, macOS environment daemon fixes, and Pi Roam
 application and test changes apply outside the Rust SDK.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/24110871cb139a4a4cfb77fcec32cc6ceb147708...a6f957f279b5ae6285b0e72070719d962ba17c20)
+
+The latest review covers the next 45 commits through
+`cd9c7cd4bcb93a318d99a7d6e2ccc9cea3aac6c7`. SQLite session search
+finds one- and two-character Chinese, Japanese, and Korean terms as
+literal substrings in canonical entries. The existing trigram index
+handles longer terms and needs no migration. Pi Roam's device-code UI
+uses the optional verification link the SDK already emits. Its subagent
+allowlist applies to the application harness. Staged remote writes depend
+on the unported environment daemon protocol. The provider code changes
+were comments about bundling, and the model catalog pin is unchanged.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/a6f957f279b5ae6285b0e72070719d962ba17c20...cd9c7cd4bcb93a318d99a7d6e2ccc9cea3aac6c7)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's
