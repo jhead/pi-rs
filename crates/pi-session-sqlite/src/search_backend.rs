@@ -3,6 +3,8 @@
 //!
 //! The index is an *external content* FTS5 table over `entries.payload` with a
 //! trigram tokenizer, so substring matches work without a word tokenizer.
+//! One- and two-character CJK queries search the canonical payloads directly
+//! because FTS5 trigrams need at least three characters.
 //! Because it is external-content, the index is only correct while its triggers
 //! are installed — which is why a dropped `session_search_fts` makes canonical
 //! writes fail rather than silently desync (upstream tests that explicitly).
@@ -12,9 +14,10 @@
 //! triggers.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
+use regex::Regex;
 use rusqlite::Connection;
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -43,6 +46,13 @@ CREATE TRIGGER IF NOT EXISTS session_search_fts_au AFTER UPDATE OF payload ON en
   INSERT INTO session_search_fts(rowid, payload) VALUES (new.rowid, new.payload);
 END;
 ";
+
+// The scripts and both widths of the Japanese long vowel mark follow
+// upstream's Roam message search (Pi #13595).
+static CJK_CHARACTER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\u{30fc}\u{ff70}]")
+        .expect("valid CJK character pattern")
+});
 
 fn table_exists(conn: &Connection, name: &str) -> SessionResult<bool> {
     let mut query =
@@ -162,17 +172,36 @@ impl SearchBackend for SqliteSearchBackend {
         let guard = db.lock_owned().await;
         let hits = tokio::task::spawn_blocking(move || {
             let conn: &Connection = &guard;
-            // The whole trimmed input becomes one quoted FTS phrase, so user
-            // text can never inject FTS operators.
-            let phrase = format!("\"{}\"", query_text.replace('"', "\"\""));
-            let mut query = SqlQuery::raw(
-                "SELECT s.id, se.id AS entry_id, se.timestamp, bm25(session_search_fts) AS score
-\t\t\t\t\tFROM session_search_fts
-\t\t\t\t\tJOIN entries AS se ON se.rowid = session_search_fts.rowid
-\t\t\t\t\tJOIN sessions AS s ON s.id = se.session_id
-\t\t\t\t\tWHERE session_search_fts MATCH ",
-            );
-            query.bind(phrase);
+            let mut query = SqlQuery::raw("SELECT s.id, se.id AS entry_id, se.timestamp, ");
+            let order =
+                if query_text.chars().nth(2).is_none() && CJK_CHARACTER.is_match(&query_text) {
+                    // The Rust index already matches longer substrings. Query the
+                    // same payloads literally for short terms so existing indexes
+                    // work and punctuation still breaks a match.
+                    query
+                        .push(
+                            "NULL AS score
+                         FROM entries AS se
+                         JOIN sessions AS s ON s.id = se.session_id
+                         WHERE instr(se.payload, ",
+                        )
+                        .bind(query_text)
+                        .push(") > 0");
+                    "se.timestamp DESC, se.rowid DESC"
+                } else {
+                    // Quote the whole input so FTS operators stay literal.
+                    let phrase = format!("\"{}\"", query_text.replace('"', "\"\""));
+                    query
+                        .push(
+                            "bm25(session_search_fts) AS score
+                         FROM session_search_fts
+                         JOIN entries AS se ON se.rowid = session_search_fts.rowid
+                         JOIN sessions AS s ON s.id = se.session_id
+                         WHERE session_search_fts MATCH ",
+                        )
+                        .bind(phrase);
+                    "score"
+                };
             if let Some(entry_types) = &entry_types {
                 query.push(" AND se.type IN (");
                 for (index, entry_type) in entry_types.iter().enumerate() {
@@ -184,7 +213,9 @@ impl SearchBackend for SqliteSearchBackend {
                 query.push(")");
             }
             query
-                .push("\n\t\t\t\t\tORDER BY score\n\t\t\t\t\tLIMIT ")
+                .push(" ORDER BY ")
+                .push(order)
+                .push(" LIMIT ")
                 .bind(limit);
             query.all(conn, |row| {
                 Ok(SessionSearchHit {
@@ -192,7 +223,7 @@ impl SearchBackend for SqliteSearchBackend {
                     entry_id: row.get("entry_id")?,
                     timestamp: Some(row.get("timestamp")?),
                     snippet: None,
-                    score: Some(row.get("score")?),
+                    score: row.get("score")?,
                 })
             })
         })

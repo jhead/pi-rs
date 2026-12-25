@@ -84,6 +84,80 @@ async fn matches_trigrams() {
 }
 
 #[tokio::test]
+async fn finds_short_cjk_terms_in_existing_messages() {
+    let fixture = Fixture::new();
+    let backend = search_backend(&fixture);
+    assert!(hits(&backend, "initialize").await.is_empty());
+    let session = fixture.create("session-1").await;
+    let chinese = session
+        .append_message(user_message("张三的分数从 100 改成 95"))
+        .await
+        .unwrap();
+    let japanese = session
+        .append_message(user_message("駅前で待ち合わせします"))
+        .await
+        .unwrap();
+    let korean = session
+        .append_message(user_message("서울역에서 만나요"))
+        .await
+        .unwrap();
+    session
+        .append_message(user_message("请分别记录：分，数"))
+        .await
+        .unwrap();
+    backend.close().await;
+
+    let reopened = search_backend(&fixture);
+    for (query, entry_id) in [
+        ("分数", &chinese),
+        ("分数从", &chinese),
+        ("駅", &japanese),
+        ("駅前", &japanese),
+        ("서울", &korean),
+    ] {
+        assert_eq!(
+            hits(&reopened, query).await,
+            vec![("session-1".to_string(), entry_id.clone())],
+            "query {query}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn short_cjk_search_honors_filters_and_limits() {
+    let fixture = Fixture::new();
+    let backend = search_backend(&fixture);
+    let session = fixture.create("session-1").await;
+    let first_id = session
+        .append_message(user_message("张三的分数从 100 改成 95"))
+        .await
+        .unwrap();
+    let second_id = session
+        .append_message(user_message("李四的分数从 95 改成 100"))
+        .await
+        .unwrap();
+    session
+        .append_custom_entry("note", Some(json!({ "text": "分数" })))
+        .await
+        .unwrap();
+
+    let results = backend
+        .search(
+            "分数",
+            &SessionSearchOptions {
+                entry_types: Some(vec![EntryType::Message]),
+                limit: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(results.len(), 1);
+    assert!(results[0].score.is_none());
+    assert!([first_id, second_id].contains(&results[0].entry_id));
+}
+
+#[tokio::test]
 async fn handles_quoted_search_text_without_exposing_fts_syntax() {
     let fixture = Fixture::new();
     let backend = search_backend(&fixture);
