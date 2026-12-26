@@ -409,7 +409,7 @@ fn openai_grammar_tools_binds_to_its_field() {
 fn manifest_metadata_is_available() {
     assert_eq!(builtin_model_data_schema_version(), 6);
     let generated_at = builtin_model_data_generated_at().expect("generatedAt");
-    assert_eq!(generated_at, "2026-12-21T21:54:13.529Z");
+    assert_eq!(generated_at, "2026-12-25T18:27:06.789Z");
 }
 
 #[test]
@@ -434,5 +434,19 @@ fn pi_1_11_catalog_exposes_claude_5_6_and_astra() {
     for provider in ["openai", "openai-codex"] {
         let model = builtin_model(provider, "gpt-6.3-astra").expect("GPT-6.3 Astra");
         assert_eq!(model.rates_for(272_001).input, 16.0);
+    }
+}
+
+#[test]
+fn pi_1_12_catalog_exposes_kimi_flash_and_copilot_claude_5_6() {
+    let kimi = builtin_model("kimi-coding", "k3.2-flash").expect("Kimi K3.2 Flash");
+    assert_eq!(kimi.api, Api::OpenAiCompletions);
+    assert_eq!(kimi.context_window, 1_048_576);
+    assert_eq!(kimi.compat.unwrap().supports_reasoning_effort, Some(true));
+
+    for id in ["claude-opus-5.6", "claude-sonnet-5.6"] {
+        let claude = builtin_model("github-copilot", id).expect("Copilot Claude 5.6");
+        assert_eq!(claude.api, Api::AnthropicMessages);
+        assert_eq!(claude.compat.unwrap().supports_strict_tools, Some(true));
     }
 }

@@ -7,10 +7,10 @@ Port of `packages/ai/src/{models,models-store,model-catalog}.ts` and
 
 | | |
 |---|---|
-| Embedded models | **1,747** across **42** chat provider shards |
+| Embedded models | **1,762** across **42** chat provider shards |
 | Built-in providers | **42** with chat models |
 | Data schema version | 6 |
-| Catalog revision | `sha256-109c544c66d7ceeec93957d423b614d61b72d4973edd8f45ca67ebeb7c090fb3` |
+| Catalog revision | `sha256-de187325a7394a89bff69c34d682687ecd9ecdf1d10719aabaf873b92c43a7ca` |
 
 ## What this crate does
 
@@ -71,7 +71,7 @@ Copy the hydrated shards for the providers already present in
 `packages/ai/scripts/model-data.ts` to build the manifest over the vendored
 shards. The upstream Google AI Ultra shard stays out of this set
 until its adapter is supported. Run `cargo test -p pi-catalog` after copying.
-The registry exposes chat entries. The 1.11.0 refresh uses the verified
+The registry exposes chat entries. The 1.12.0 refresh uses the verified
 GitHub source release archive and preserves the generated manifest timestamp.
 Hydrating the revision JSON directly uses the Unix epoch timestamp.
 
