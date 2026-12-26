@@ -143,7 +143,7 @@ Chord install changes, macOS environment daemon fixes, and Pi Roam
 application and test changes apply outside the Rust SDK.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/24110871cb139a4a4cfb77fcec32cc6ceb147708...a6f957f279b5ae6285b0e72070719d962ba17c20)
 
-The latest review covers the next 45 commits through
+The following review covers the next 45 commits through
 `cd9c7cd4bcb93a318d99a7d6e2ccc9cea3aac6c7`. SQLite session search
 finds one- and two-character Chinese, Japanese, and Korean terms as
 literal substrings in canonical entries. The existing trigram index
@@ -153,6 +153,16 @@ allowlist applies to the application harness. Staged remote writes depend
 on the unported environment daemon protocol. The provider code changes
 were comments about bundling, and the model catalog pin is unchanged.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/a6f957f279b5ae6285b0e72070719d962ba17c20...cd9c7cd4bcb93a318d99a7d6e2ccc9cea3aac6c7)
+
+The latest review covers the next 76 commits through
+`99807607b652a36197568751315ed14405b5c9d4`, including Pi 1.12.0.
+The verified release catalog adds Kimi K3.2 Flash, GLM-5.4, and Claude 5.6
+on more providers. Larger programmatic shell results depend on Durable's
+nested-tool caller and structured-output APIs. Rust standalone calls expose
+the complete output through the spill path and retain their current result
+shape. The Node dependency patches, live Chord principal updates, and
+Pi Roam transcript and tool-set rules apply to their upstream components.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/cd9c7cd4bcb93a318d99a7d6e2ccc9cea3aac6c7...99807607b652a36197568751315ed14405b5c9d4)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's
@@ -170,7 +180,7 @@ components outside the Rust SDK's current coverage.
 | Area | Updates |
 | --- | --- |
 | Agent and tools | Request preparation, turn completion hooks, queue previews, consistent results for aborted tool batches, tool timing, a standalone tool invocation API, and single-object edit arguments |
-| Models and credentials | 1,747 chat models from the verified schema-6 catalog, current thinking and input limits, rotated OAuth token persistence, account-directed Copilot enrollment, direct ChatGPT sign-in, Meta device sign-in, and credential resolution on each SDK request |
+| Models and credentials | 1,762 chat models from the verified schema-6 catalog, current thinking and input limits, rotated OAuth token persistence, account-directed Copilot enrollment, direct ChatGPT sign-in, Meta device sign-in, and credential resolution on each SDK request |
 | Provider streaming | Streamed tool calls retain parse errors, SSE preserves arbitrary chunk boundaries, Anthropic and OpenAI HTTP hooks see rejected requests, OpenRouter billed totals are preserved, and model adapters honor current reasoning, caching and tool capabilities |
 | Storage | JSONL discovery reads headers, new sessions become visible atomically, and SQLite discovery skips unreadable metadata while opening a specific session reports errors |
 | Telemetry | Trace context propagation and links, counters and histograms, queries over the in-memory trace and metric store, and chronological trace rendering |
