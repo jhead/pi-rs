@@ -154,7 +154,7 @@ on the unported environment daemon protocol. The provider code changes
 were comments about bundling, and the model catalog pin is unchanged.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/a6f957f279b5ae6285b0e72070719d962ba17c20...cd9c7cd4bcb93a318d99a7d6e2ccc9cea3aac6c7)
 
-The latest review covers the next 76 commits through
+The following review covers the next 76 commits through
 `99807607b652a36197568751315ed14405b5c9d4`, including Pi 1.12.0.
 The verified release catalog adds Kimi K3.2 Flash, GLM-5.4, and Claude 5.6
 on more providers. Larger programmatic shell results depend on Durable's
@@ -163,6 +163,13 @@ the complete output through the spill path and retain their current result
 shape. The Node dependency patches, live Chord principal updates, and
 Pi Roam transcript and tool-set rules apply to their upstream components.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/cd9c7cd4bcb93a318d99a7d6e2ccc9cea3aac6c7...99807607b652a36197568751315ed14405b5c9d4)
+
+The latest review covers the next six commits through
+`295ba95efc37a1096fe9aea1f6ee518447968008`. All six apply to Pi Roam's
+plugin reload workflow, tab behavior, widget downloads, and notifications
+for workspace archival, restoration, and removal. The SDK packages and
+model catalog pin are unchanged in this range.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/99807607b652a36197568751315ed14405b5c9d4...295ba95efc37a1096fe9aea1f6ee518447968008)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's
