@@ -284,6 +284,8 @@ impl FileSystem for LocalFileSystem {
                 .map_err(|e| FileError::from_io(&e, Some(resolved.clone())))?;
         }
         check_abort(&abort, Some(&resolved))?;
+        // Once submitted, let Tokio finish the write. Cancelling after the
+        // target is opened and truncated can leave it empty or partial (Pi #13228).
         tokio::fs::write(&resolved, content)
             .await
             .map_err(|e| FileError::from_io(&e, Some(resolved)))

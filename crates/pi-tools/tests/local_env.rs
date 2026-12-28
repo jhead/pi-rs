@@ -307,6 +307,9 @@ async fn returns_aborted_results_for_pre_aborted_operations() {
         env.write_file("other.txt", b"hello", signal.clone())
             .await
             .unwrap_err(),
+        env.write_file("file.txt", b"replacement", signal.clone())
+            .await
+            .unwrap_err(),
         env.rename_file("file.txt", "renamed.txt", signal.clone())
             .await
             .unwrap_err(),
@@ -314,6 +317,42 @@ async fn returns_aborted_results_for_pre_aborted_operations() {
     ] {
         assert_eq!(error.code, FileErrorCode::Aborted);
     }
+    assert!(!env.exists("other.txt", None).await.unwrap());
+    assert_eq!(env.read_text_file("file.txt", None).await.unwrap(), "hello");
+}
+
+/// Port of the local write cancellation regression for Pi #13228.
+#[tokio::test]
+async fn finishes_a_local_write_when_aborted_after_the_target_changes() {
+    let (_dir, env) = temp_env();
+    let path = join(&env, "file.txt");
+    let original = b"old";
+    env.write_file("file.txt", original, None).await.unwrap();
+    let content = vec![b'n'; 32 * 1024 * 1024];
+    let (handle, signal) = AbortHandle::new();
+
+    let abort_after_open = async {
+        while std::fs::metadata(&path).unwrap().len() == original.len() as u64 {
+            tokio::task::yield_now().await;
+        }
+        handle.abort();
+    };
+    let ((), written) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(
+            biased;
+            abort_after_open,
+            env.write_file("file.txt", &content, Some(signal))
+        )
+    })
+    .await
+    .expect("local write and abort should settle");
+
+    written.unwrap();
+    let actual = env.read_binary_file("file.txt", None).await.unwrap();
+    assert!(
+        actual == content,
+        "the target must contain the full replacement"
+    );
 }
 
 #[tokio::test]
