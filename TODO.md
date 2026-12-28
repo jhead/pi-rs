@@ -164,12 +164,22 @@ shape. The Node dependency patches, live Chord principal updates, and
 Pi Roam transcript and tool-set rules apply to their upstream components.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/cd9c7cd4bcb93a318d99a7d6e2ccc9cea3aac6c7...99807607b652a36197568751315ed14405b5c9d4)
 
-The latest review covers the next six commits through
+The following review covers the next six commits through
 `295ba95efc37a1096fe9aea1f6ee518447968008`. All six apply to Pi Roam's
 plugin reload workflow, tab behavior, widget downloads, and notifications
 for workspace archival, restoration, and removal. The SDK packages and
 model catalog pin are unchanged in this range.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/99807607b652a36197568751315ed14405b5c9d4...295ba95efc37a1096fe9aea1f6ee518447968008)
+
+The latest review covers the next four commits through
+`d5c6ac060b2949b62a0ff274da7e27fb10ed0cbb`. Rust local writes
+already check cancellation before submitting the write and finish once
+submitted. The port adds upstream regression coverage for an existing
+file when cancellation arrives before or during a write. Windows socket
+shutdown and listing tests apply to the upstream environment daemon.
+Shell exit-time diagnostics remain deferred. The model catalog pin is
+unchanged.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/295ba95efc37a1096fe9aea1f6ee518447968008...d5c6ac060b2949b62a0ff274da7e27fb10ed0cbb)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's
