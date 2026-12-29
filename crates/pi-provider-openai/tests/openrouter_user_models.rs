@@ -1,3 +1,5 @@
+#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+
 use pi_core::{AbortSignal, Api, Model};
 use pi_http::HttpClient;
 use pi_provider_openai::openrouter_user_models::personalize_openrouter_catalog;

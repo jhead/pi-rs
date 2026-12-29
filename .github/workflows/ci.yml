@@ -40,6 +40,22 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo +stable clippy --locked --workspace --all-targets --all-features -- -D warnings
 
+  wasm:
+    name: Browser agent (WASM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the browser target
+        run: rustup target add wasm32-unknown-unknown --toolchain stable
+      - name: Install the matching WASM test runner
+        run: |
+          version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3; exit }' Cargo.lock)
+          cargo +stable install wasm-bindgen-cli --bin wasm-bindgen-test-runner --locked --version "=$version"
+      - name: Run browser-target tests in Node
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: cargo +stable test --locked --target wasm32-unknown-unknown -p pi-agent -p pi-provider-openai --test browser
+
   msrv:
     name: Check minimum Rust (1.88.0)
     runs-on: ubuntu-latest

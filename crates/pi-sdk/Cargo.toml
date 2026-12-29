@@ -21,7 +21,7 @@ pi-provider-anthropic.workspace = true
 pi-provider-openai.workspace = true
 pi-provider-google.workspace = true
 pi-provider-misc.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 serde.workspace = true
 serde_json.workspace = true
 futures.workspace = true

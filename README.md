@@ -40,6 +40,35 @@ agent.prompt_text("What changed in the last commit?", vec![]).await?;
 scripted provider driving the agent loop through a real tool call, persisted to
 SQLite and reloaded.
 
+## Browser WebAssembly
+
+Rust hosts targeting `wasm32-unknown-unknown` can depend directly on
+`pi-agent` and `pi-core`. Supply a `StreamFn` for the model and register
+`AgentTool` implementations for the capabilities the host exposes.
+`agent_loop` and `agent_loop_continue` schedule work on the JavaScript
+microtask queue. You can also await `run_agent_loop` directly. No Tokio
+runtime is needed. The same event, tool validation, transcript and
+`AbortSignal` contracts apply on both targets.
+
+Browser hosts own network I/O and storage. Use
+`AssistantMessageEventStream::channel` to send events from a local fetch
+task without capturing JS handles in a `Send` future. For OpenAI Responses,
+`pi-provider-openai` exposes `openai_responses::build_body_for` and
+`openai_responses_shared::ResponsesStreamProcessor` for use with a host
+transport. The native SDK facade, HTTP clients, session stores, filesystem
+and process tools are outside this target.
+
+The [agent test](crates/pi-agent/tests/browser.rs) runs a tool and feeds
+its result back to a scripted provider. The [Responses test](crates/pi-provider-openai/tests/browser.rs)
+decodes a stream from an offline fixture. Run both with Node.js and the
+`wasm-bindgen-test-runner` matching the `wasm-bindgen` version in `Cargo.lock`.
+
+```bash
+rustup target add wasm32-unknown-unknown
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+  cargo test --locked --target wasm32-unknown-unknown -p pi-agent -p pi-provider-openai --test browser
+```
+
 ## Using it over FFI
 
 Swift hosts supply the FFI bindings. Two Rust modules support that bridge.

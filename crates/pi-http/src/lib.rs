@@ -6,14 +6,15 @@
 //!
 //! ## What lives here
 //!
-//! **Transport** — [`client`] (the `reqwest` wrapper), [`sse`] (event-stream
-//! parsing), [`headers`], [`error_body`] (provider error envelopes), [`retry`],
-//! [`node_http_proxy`] and [`provider_env`].
+//! **Transport** — [`sse`] (event-stream parsing) and [`headers`] are portable.
+//! Native builds also provide `client` (the `reqwest` wrapper), `error_body`,
+//! `retry`, `abort_signals` and `node_http_proxy`. Browser hosts
+//! supply their own transport and can use the same [`validation`] as native agents.
 //!
 //! **Adapter utilities** — [`json_parse`] (partial JSON for tool-call argument
 //! deltas), [`validation`] (JSON Schema validation of tool arguments),
 //! [`estimate`] (token estimation), [`overflow`] (context-overflow detection),
-//! [`abort_signals`], [`sanitize_unicode`], [`text`], [`hash`], [`uuid`] and
+//! [`sanitize_unicode`], [`text`], [`hash`], [`uuid`] and
 //! [`diagnostics`].
 //!
 //! ## Not ported
@@ -25,17 +26,22 @@
 //!   `serde_json::Value` here.
 //! - `utils/deferred-tools.ts` — belongs with the agent runtime, not transport.
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod abort_signals;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod client;
 pub mod diagnostics;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod error_body;
 pub mod estimate;
 pub mod hash;
 pub mod headers;
 pub mod json_parse;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod node_http_proxy;
 pub mod overflow;
 pub mod provider_env;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod retry;
 pub mod sanitize_unicode;
 pub mod sse;
@@ -43,13 +49,16 @@ pub mod text;
 pub mod uuid;
 pub mod validation;
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use abort_signals::{
     combine_abort_signals, operation_signal, race_with_abort_signal, sleep_unless_aborted,
     CombinedAbortSignal,
 };
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use client::{
     HttpClient, HttpClientConfig, HttpResponse, JsonRequest, Method, OwnedHeaders, SseResponse,
 };
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use error_body::{
     extract_error, format_provider_error, normalize_provider_error, retry_after_ms,
     NormalizedProviderError, MAX_PROVIDER_ERROR_BODY_CHARS,
@@ -63,11 +72,13 @@ pub use json_parse::{
     parse_json_with_repair, parse_partial_json, parse_streaming_json, parse_streaming_json_object,
     repair_json,
 };
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use node_http_proxy::{
     resolve_http_proxy_url_for_target, ProxyError, UNSUPPORTED_PROXY_PROTOCOL_MESSAGE,
 };
 pub use overflow::{is_context_overflow, is_context_overflow_message, is_recoverable_length};
 pub use provider_env::get_provider_env_value;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use retry::{
     is_retryable_assistant_error, is_retryable_error_message, is_retryable_provider_error,
     retry_assistant_call, retry_attempts, retry_with_backoff, AssistantRetryPolicy, AttemptFailure,
@@ -84,7 +95,7 @@ pub use validation::{validate_tool_arguments, validate_tool_call, ToolValidation
 ///
 /// Note this deliberately carries no response headers: adapters match on it
 /// exhaustively, so it stays narrow. Where retry classification needs headers
-/// (`x-should-retry`), they travel alongside in [`retry::AttemptFailure`].
+/// (`x-should-retry`), they travel alongside in `retry::AttemptFailure`.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum HttpError {
     #[error("transport error: {0}")]
@@ -135,7 +146,7 @@ impl From<HttpError> for pi_core::AiError {
 impl HttpError {
     /// Whether a retry could plausibly succeed, from the error alone.
     ///
-    /// Prefer [`retry::is_retryable_provider_error`] when the response headers
+    /// Prefer `retry::is_retryable_provider_error` when the response headers
     /// are available: the OpenAI and Anthropic SDKs send `x-should-retry`,
     /// which overrides the status.
     pub fn is_retryable(&self) -> bool {

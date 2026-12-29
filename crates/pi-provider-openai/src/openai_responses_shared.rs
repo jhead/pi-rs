@@ -1451,6 +1451,7 @@ pub type CodexEventMapper =
 /// `map_event` lets Codex rewrite its dialect (`response.done`, bare `error`
 /// frames) into the standard Responses event shape before it reaches the shared
 /// processor, exactly as upstream's `mapCodexEvents` generator does.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[allow(clippy::too_many_arguments)]
 pub async fn run_responses_sse(
     response: &mut pi_http::SseResponse,

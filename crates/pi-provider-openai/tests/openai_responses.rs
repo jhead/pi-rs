@@ -1,5 +1,7 @@
 //! `openai-responses` adapter, end to end against `wiremock`.
 
+#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+
 mod common;
 
 use common::*;

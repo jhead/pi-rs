@@ -1,3 +1,5 @@
+#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+
 //! Port of the meaningful cases from `test/harness/compaction.test.ts` and
 //! `test/harness/branch-summarization.test.ts`.
 

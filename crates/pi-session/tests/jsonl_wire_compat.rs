@@ -1,3 +1,5 @@
+#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+
 //! JSONL v4 wire-compatibility fixture.
 //!
 //! `SESSION_JSONL` below is hand-written to match exactly what the TypeScript

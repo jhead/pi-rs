@@ -1,3 +1,5 @@
+#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+
 //! Port of `.upstream/packages/agent/test/agent.test.ts`.
 
 use std::sync::Arc;

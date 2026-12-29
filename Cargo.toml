@@ -52,6 +52,11 @@ parking_lot = "0.12"
 percent-encoding = "2"
 pin-project-lite = "0.2"
 rand = "0.8"
+getrandom = { version = "0.2", features = ["js"] }
+getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+web-time = "1"
+wasm-bindgen-futures = "0.4"
+wasm-bindgen-test = "0.3"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = [
     "rustls-tls",
@@ -73,7 +78,9 @@ sha2 = "0.10"
 similar = "2"
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "process", "net", "signal"] }
+# Keep the shared feature set portable. Native crates opt in to file, network,
+# process and multithreaded runtime support where needed.
+tokio = { version = "1", features = ["rt", "macros", "sync", "time", "io-util"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 tokio-util = { version = "0.7", features = ["io"] }

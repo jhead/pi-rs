@@ -9,18 +9,21 @@ description = "Built-in agent tools (bash, read, write, edit, glob, grep) for th
 
 [dependencies]
 pi-core.workspace = true
-tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 async-trait.workspace = true
+thiserror.workspace = true
+parking_lot.workspace = true
+futures.workspace = true
+
+# Browsers supply AgentTool implementations and their execution environment.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+tokio = { workspace = true, features = ["fs", "process", "rt-multi-thread"] }
 similar.workspace = true
 ignore.workspace = true
 globset.workspace = true
 regex.workspace = true
 base64.workspace = true
-thiserror.workspace = true
-parking_lot.workspace = true
-futures.workspace = true
 once_cell.workspace = true
 unicode-normalization.workspace = true
 percent-encoding.workspace = true
@@ -31,6 +34,9 @@ uuid.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+tokio.workspace = true
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies]
 base64.workspace = true
 tempfile.workspace = true
 pretty_assertions.workspace = true

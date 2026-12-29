@@ -1,3 +1,5 @@
+#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+
 //! Port of `test/harness/reducer.test.ts`.
 
 use pi_core::{

@@ -10,10 +10,10 @@
 
 use std::pin::Pin;
 use std::task::{Context as TaskContext, Poll};
-use std::time::Instant;
 
 use futures_core::Stream;
 use serde::{Deserialize, Serialize};
+use web_time::Instant;
 
 use crate::content::ToolCall;
 use crate::message::{AssistantMessage, StopReason};

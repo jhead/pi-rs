@@ -11,13 +11,17 @@ description = "Session store, JSONL persistence and compaction for the Pi SDK"
 pi-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+
+# The browser agent loop only needs the message union. Keep the session
+# store and its native Tokio runtime out of the browser dependency graph.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+tokio = { workspace = true, features = ["fs", "rt-multi-thread"] }
 thiserror.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 parking_lot.workspace = true
 futures.workspace = true
 
-[dev-dependencies]
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies]
 tempfile.workspace = true
 pretty_assertions.workspace = true

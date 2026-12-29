@@ -1,3 +1,5 @@
+#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+
 //! The agent loop driven by W8's faux provider.
 //!
 //! `ScriptedStream` (in `pi_agent::testing`) hands the loop one terminal event

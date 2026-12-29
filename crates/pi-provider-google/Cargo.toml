@@ -17,7 +17,7 @@ serde_json.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 futures-util.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs"] }
 base64.workspace = true
 rsa.workspace = true
 sha2.workspace = true
