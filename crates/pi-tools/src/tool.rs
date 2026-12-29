@@ -206,6 +206,7 @@ pub trait AgentTool: Send + Sync + 'static {
 pub type AgentToolRef = Arc<dyn AgentTool>;
 
 /// Fail fast when the call has already been cancelled.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn check_tool_abort(abort: &Option<AbortSignal>) -> ToolResultOf<()> {
     match abort {
         Some(signal) if signal.is_aborted() => Err(ToolError::Aborted),
@@ -214,6 +215,7 @@ pub(crate) fn check_tool_abort(abort: &Option<AbortSignal>) -> ToolResultOf<()> 
 }
 
 /// Deserialize tool arguments, reporting a schema-shaped failure instead of panicking.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn parse_args<T: serde::de::DeserializeOwned>(
     tool: &str,
     args: Value,

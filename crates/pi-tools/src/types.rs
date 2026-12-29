@@ -21,7 +21,9 @@ use async_trait::async_trait;
 use pi_core::AbortSignal;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{ExecResult, ExecutionError, FileResult};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use crate::error::ExecutionError;
+use crate::error::{ExecResult, FileResult};
 
 /// Kind of filesystem object as addressed by a [`FileSystem`]. Symlinks are not followed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -265,6 +267,7 @@ pub(crate) fn check_abort(abort: &Option<AbortSignal>, path: Option<&str>) -> Fi
 pub const MAX_TIMEOUT_MS: f64 = 2_147_483_647.0;
 pub const MAX_TIMEOUT_SECONDS: f64 = MAX_TIMEOUT_MS / 1000.0;
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn resolve_timeout_ms(timeout_secs: Option<f64>) -> ExecResult<Option<f64>> {
     let Some(timeout) = timeout_secs else {
         return Ok(None);

@@ -12,19 +12,17 @@
 //!   the caller needs backpressure.
 //! - Every long-running call takes an `Option<AbortSignal>`.
 //!
-//! # Not yet ported
+//! # Browser hosts
 //!
-//! These upstream modules depend on crates that are still empty at the time of
-//! writing and are deliberately absent rather than stubbed:
-//!
-//! - `harness/agent-harness.ts` and `harness/reducer.ts` — need `pi-session`'s
-//!   session state, `SessionRepo` and `EntryStore` (W10).
-//! - `harness/compaction/` — assigned to W10.
-//! - `proxy.ts` — a transport, not part of the loop contract.
+//! On `wasm32-unknown-unknown`, supply a [`pi_core::StreamFn`] and your own
+//! [`AgentTool`] implementations. [`agent_loop()`] schedules the same loop via
+//! the JavaScript microtask queue. [`run_agent_loop`] lets the host drive it
+//! directly. The native filesystem/session harness is unavailable.
 
 pub mod agent;
 pub mod agent_loop;
 pub mod error;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod harness;
 pub mod stream_fn;
 pub mod testing;
@@ -52,28 +50,37 @@ pub use types::{
     ToolUpdateCallback,
 };
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use harness::agent_harness::{
     AgentHarness, AgentHarnessOptions, HarnessError, HarnessResult, HarnessTool, HookName,
     ReplayPolicy,
 };
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use harness::frontmatter::{parse_frontmatter, Frontmatter};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use harness::messages::{
     convert_to_llm, BashExecutionMessage, BranchSummaryMessage, CompactionSummaryMessage,
     CustomMessage, HarnessMessageConverter,
 };
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use harness::prompt_templates::{
     format_prompt_template_invocation, load_prompt_templates, load_sourced_prompt_templates,
     parse_command_args, substitute_args, PromptTemplateDiagnostic, PromptTemplateLoadResult,
     PromptTemplateSource,
 };
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use harness::skills::{
     format_skill_invocation, load_skills, load_sourced_skills, SkillDiagnostic, SkillLoadResult,
     SkillSource,
 };
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use harness::summarizer::{stream_fn_summarizer, summary_failed, StreamFnSummarizer};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use harness::system_prompt::format_skills_for_system_prompt;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use harness::telemetry::{
     agent_span_starter, agent_telemetry_schemas, ai_telemetry_schema, harness_telemetry_schema,
     start_ai_span, start_harness_span,
 };
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use harness::types::{AgentHarnessResources, PromptTemplate, Skill};

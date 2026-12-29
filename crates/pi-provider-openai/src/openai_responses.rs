@@ -1,35 +1,44 @@
 //! Port of `api/openai-responses.ts`.
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
-use async_trait::async_trait;
-use pi_core::event::{AssistantMessageEventSink, DoneReason, ErrorReason};
-use pi_core::model::{SessionAffinityFormat, ThinkingLevel};
-use pi_core::options::{ProviderHeaders, SimpleStreamOptions, StreamOptions};
-use pi_core::{
-    AiError, ApiClient, AssistantMessage, AssistantMessageEvent, AssistantMessageEventStream,
-    CacheRetention, Context, Model, StopReason,
-};
-use pi_http::HttpClient;
+use pi_core::model::ThinkingLevel;
+use pi_core::options::StreamOptions;
+use pi_core::{AiError, CacheRetention, Context, Model};
+use pi_provider_common::constrained_sampling::create_grammar_tool_input_properties;
 use serde_json::{json, Map, Value};
 
 use crate::compat::{resolve_cache_retention, responses_compat, ResponsesCompat};
-use crate::github_copilot_headers::{build_copilot_dynamic_headers, has_copilot_vision_input};
 use crate::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use crate::openai_responses_shared::{
-    convert_responses_messages, convert_responses_tools, run_responses_sse,
-    ConvertResponsesMessagesOptions, ConvertResponsesToolsOptions, ResponsesStreamOptions,
-    ResponsesStreamProcessor,
+    convert_responses_messages, convert_responses_tools, ConvertResponsesMessagesOptions,
+    ConvertResponsesToolsOptions,
 };
 use crate::options::{provider_opt_str, provider_opt_value, ProviderOptionKey};
-use crate::transport::{
-    apply_on_payload, assign_all, assign_header, base_json_sse_headers, client_api_key,
-    finalize_headers, join_url, json_request, model_headers, post_sse_with_retry,
+use crate::util::MappedLevel;
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use {
+    crate::github_copilot_headers::{build_copilot_dynamic_headers, has_copilot_vision_input},
+    crate::openai_responses_shared::{
+        run_responses_sse, ResponsesStreamOptions, ResponsesStreamProcessor,
+    },
+    crate::transport::{
+        apply_on_payload, assign_all, assign_header, base_json_sse_headers, client_api_key,
+        finalize_headers, join_url, json_request, model_headers, post_sse_with_retry,
+    },
+    crate::util::{force_pi_user_agent, format_provider_error},
+    async_trait::async_trait,
+    pi_core::event::{AssistantMessageEventSink, DoneReason, ErrorReason},
+    pi_core::model::SessionAffinityFormat,
+    pi_core::options::{ProviderHeaders, SimpleStreamOptions},
+    pi_core::{
+        ApiClient, AssistantMessage, AssistantMessageEvent, AssistantMessageEventStream, StopReason,
+    },
+    pi_http::HttpClient,
+    pi_provider_common::simple_options::build_base_options,
+    std::sync::Arc,
 };
-use crate::util::{force_pi_user_agent, format_provider_error, MappedLevel};
-use pi_provider_common::constrained_sampling::create_grammar_tool_input_properties;
-use pi_provider_common::simple_options::build_base_options;
 
 pub const API: &str = "openai-responses";
 
@@ -38,11 +47,13 @@ const OPENAI_TOOL_CALL_PROVIDERS: [&str; 3] = ["openai", "openai-codex", "openco
 const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS: u64 = 16;
 
 /// The `openai-responses` [`ApiClient`].
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[derive(Clone)]
 pub struct OpenAiResponsesClient {
     http: Arc<HttpClient>,
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 impl Default for OpenAiResponsesClient {
     fn default() -> Self {
         Self {
@@ -51,12 +62,14 @@ impl Default for OpenAiResponsesClient {
     }
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 impl std::fmt::Debug for OpenAiResponsesClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("OpenAiResponsesClient")
     }
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 impl OpenAiResponsesClient {
     pub fn new() -> Self {
         Self::default()
@@ -67,6 +80,7 @@ impl OpenAiResponsesClient {
     }
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[async_trait]
 impl ApiClient for OpenAiResponsesClient {
     fn api(&self) -> &str {
@@ -121,6 +135,7 @@ impl ApiClient for OpenAiResponsesClient {
     }
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 async fn run_stream(
     http: Arc<HttpClient>,
     model: Model,
@@ -161,6 +176,7 @@ async fn run_stream(
     }
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 async fn stream_inner(
     http: &HttpClient,
     model: &Model,
@@ -248,6 +264,7 @@ async fn stream_inner(
     })
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn build_headers(
     model: &Model,
     context: &Context,

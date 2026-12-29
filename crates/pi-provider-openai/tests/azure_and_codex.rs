@@ -1,5 +1,7 @@
 //! `azure-openai-responses` and `openai-codex-responses`, end to end.
 
+#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+
 mod common;
 
 use base64::Engine;

@@ -11,9 +11,11 @@ description = "OpenAI Completions/Responses/Codex API adapters for the Pi SDK"
 pi-core.workspace = true
 pi-http.workspace = true
 pi-provider-common.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 pi-telemetry.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 futures-util.workspace = true
@@ -23,8 +25,11 @@ indexmap.workspace = true
 thiserror.workspace = true
 url.workspace = true
 
-[dev-dependencies]
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies]
 wiremock.workspace = true
 tokio.workspace = true
 pretty_assertions.workspace = true
 futures-util.workspace = true
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+wasm-bindgen-test.workspace = true

@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use crate::content::{AssistantContent, InputContent};
 
@@ -9,8 +10,8 @@ use crate::content::{AssistantContent, InputContent};
 pub type TimestampMs = i64;
 
 pub fn now_ms() -> TimestampMs {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or_default()
 }

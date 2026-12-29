@@ -9,26 +9,36 @@ description = "Shared HTTP/SSE plumbing for Pi provider adapters"
 
 [dependencies]
 pi-core.workspace = true
-chrono.workspace = true
 jsonschema.workspace = true
 once_cell.workspace = true
 regex.workspace = true
-reqwest.workspace = true
-futures.workspace = true
 futures-core.workspace = true
 futures-util.workspace = true
 bytes.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
+
+# Browser hosts supply their own transport, but share the schema validator,
+# event-stream parser and other pure utilities with native adapters.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+chrono.workspace = true
+reqwest.workspace = true
+futures.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
-thiserror.workspace = true
 tracing.workspace = true
 url.workspace = true
 rand.workspace = true
 percent-encoding.workspace = true
 
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+# jsonschema uses ahash, which needs getrandom 0.3 on the browser target.
+getrandom_03.workspace = true
+
 [dev-dependencies]
-wiremock.workspace = true
 tokio.workspace = true
 pretty_assertions.workspace = true
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies]
+wiremock.workspace = true

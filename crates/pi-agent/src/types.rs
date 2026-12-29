@@ -88,7 +88,7 @@ impl Default for AgentContext {
 
 /// An empty in-memory environment, for agents whose tools do not touch a real
 /// filesystem. Callers that use the built-in tools must supply a
-/// [`pi_tools::LocalExecutionEnv`] instead.
+/// `pi_tools::LocalExecutionEnv` instead.
 pub fn default_execution_env() -> ExecutionEnvRef {
     Arc::new(pi_tools::MemoryExecutionEnv::new("/"))
 }

@@ -31,6 +31,22 @@ use crate::types::{
     ToolUpdateCallback, TurnContext,
 };
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use tokio::{spawn as spawn_loop, task::JoinHandle};
+
+// Browsers schedule the same loop on the JS microtask queue. Send the result
+// separately so dropping AgentRun detaches the task just like Tokio.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use tokio::sync::oneshot::Receiver as JoinHandle;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn spawn_loop<T: 'static>(task: impl std::future::Future<Output = T> + 'static) -> JoinHandle<T> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    wasm_bindgen_futures::spawn_local(async move {
+        let _ = tx.send(task.await);
+    });
+    rx
+}
+
 /// A running agent loop: a channel of [`AgentEvent`]s plus the final transcript.
 ///
 /// The event channel is unbounded, matching upstream's `EventStream`, so a slow
@@ -38,7 +54,7 @@ use crate::types::{
 /// `AgentEventSink` form (`run_agent_loop`) if you need backpressure instead.
 pub struct AgentRun {
     events: tokio::sync::mpsc::UnboundedReceiver<AgentEvent>,
-    handle: tokio::task::JoinHandle<Result<Vec<AgentMessage>, AgentError>>,
+    handle: JoinHandle<Result<Vec<AgentMessage>, AgentError>>,
 }
 
 impl AgentRun {
@@ -103,7 +119,7 @@ pub fn agent_loop(
     stream_fn: StreamFn,
 ) -> AgentRun {
     let (sink, events) = channel_sink();
-    let handle = tokio::spawn(async move {
+    let handle = spawn_loop(async move {
         run_agent_loop(prompts, context, config, sink, signal, stream_fn).await
     });
     AgentRun { events, handle }
@@ -122,7 +138,7 @@ pub fn agent_loop_continue(
 ) -> Result<AgentRun, AgentError> {
     check_continuable(&context)?;
     let (sink, events) = channel_sink();
-    let handle = tokio::spawn(async move {
+    let handle = spawn_loop(async move {
         run_agent_loop_continue(context, config, sink, signal, stream_fn).await
     });
     Ok(AgentRun { events, handle })
@@ -922,7 +938,7 @@ async fn execute_prepared_tool_call(
         .with_tool_call_id(tool_call.id.clone())
         .with_on_update(enqueue_update);
     let execute = async {
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
         let outcome = tool
             .execute(args.clone(), &tool_context, signal.clone())
             .await;

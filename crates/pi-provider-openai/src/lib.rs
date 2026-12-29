@@ -10,14 +10,16 @@
 //!
 //! ## Shape
 //!
-//! Each wire format is a unit-ish struct implementing [`pi_core::ApiClient`]:
+//! Browser hosts can use [`openai_responses::build_body_for`] and
+//! [`openai_responses_shared::ResponsesStreamProcessor`] with their own HTTP
+//! transport. Native builds also provide the following [`pi_core::ApiClient`]s:
 //!
 //! | type | `api()` |
 //! |---|---|
-//! | [`OpenAiCompletionsClient`] | `openai-completions` |
-//! | [`OpenAiResponsesClient`] | `openai-responses` |
-//! | [`AzureOpenAiResponsesClient`] | `azure-openai-responses` |
-//! | [`OpenAiCodexResponsesClient`] | `openai-codex-responses` |
+//! | `OpenAiCompletionsClient` | `openai-completions` |
+//! | `OpenAiResponsesClient` | `openai-responses` |
+//! | `AzureOpenAiResponsesClient` | `azure-openai-responses` |
+//! | `OpenAiCodexResponsesClient` | `openai-codex-responses` |
 //!
 //! The three Responses dialects share message conversion, tool conversion and
 //! the SSE→event mapping through [`openai_responses_shared`], mirroring
@@ -47,41 +49,51 @@
 //! same way.
 
 pub mod compat;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod completions_reasoning;
 pub mod github_copilot_headers;
 pub mod openai_prompt_cache;
 pub mod options;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod providers;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod transport;
 pub mod util;
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod azure_openai_responses;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod openai_codex_responses;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod openai_completions;
 pub mod openai_responses;
 pub mod openai_responses_shared;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod openrouter_user_models;
 
-pub use azure_openai_responses::AzureOpenAiResponsesClient;
 pub use compat::{
     completions_compat, detect_completions_compat, responses_compat, CompletionsCompat,
     DeferredToolsMode, ResponsesCompat,
 };
-pub use openai_codex_responses::OpenAiCodexResponsesClient;
-pub use openai_completions::OpenAiCompletionsClient;
-pub use openai_responses::OpenAiResponsesClient;
 pub use options::{with_provider_option, ProviderOptionKey};
-pub use providers::{openai_provider_descriptors, ProviderAuthKind, ProviderDescriptor};
 
-use std::sync::Arc;
-
-use pi_core::ApiClientRef;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use {
+    azure_openai_responses::AzureOpenAiResponsesClient,
+    openai_codex_responses::OpenAiCodexResponsesClient,
+    openai_completions::OpenAiCompletionsClient,
+    openai_responses::OpenAiResponsesClient,
+    providers::{openai_provider_descriptors, ProviderAuthKind, ProviderDescriptor},
+};
 
 /// Every adapter in this crate, ready to register with a provider registry.
 ///
 /// Returned as plain `Arc<dyn ApiClient>` so `pi-catalog` can register them
 /// without this crate depending on the registry.
-pub fn all_api_clients() -> Vec<ApiClientRef> {
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub fn all_api_clients() -> Vec<pi_core::ApiClientRef> {
+    use std::sync::Arc;
+
     vec![
         Arc::new(OpenAiCompletionsClient::new()),
         Arc::new(OpenAiResponsesClient::new()),

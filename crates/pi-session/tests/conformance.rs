@@ -1,3 +1,5 @@
+#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+
 //! The shared backend conformance suite, run against both in-tree backends.
 //!
 //! `pi-session-sqlite` (W12) runs the same `session_backend_conformance_cases()`

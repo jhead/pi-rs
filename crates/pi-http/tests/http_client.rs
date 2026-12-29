@@ -3,6 +3,8 @@
 //! Everything here binds to `127.0.0.1` on an ephemeral port. No test reaches a
 //! real provider endpoint.
 
+#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+
 use std::time::Duration;
 
 use futures_util::StreamExt;

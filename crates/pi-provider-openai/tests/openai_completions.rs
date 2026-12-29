@@ -4,6 +4,8 @@
 //! upstream's contract is the ordering and the `contentIndex` numbering, and
 //! those are what a port gets wrong.
 
+#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+
 mod common;
 
 use common::*;

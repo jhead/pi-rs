@@ -10,7 +10,11 @@ use pi_core::options::ProviderEnv;
 
 /// Resolve `name` from the scoped overrides first, then the process env.
 pub fn get_provider_env_value(name: &str, env: &ProviderEnv) -> Option<String> {
-    non_empty(env.get(name).cloned()).or_else(|| non_empty(std::env::var(name).ok()))
+    let scoped = get_scoped_env_value(name, env);
+    // A browser host supplies all options explicitly. There is no process env.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let scoped = scoped.or_else(|| non_empty(std::env::var(name).ok()));
+    scoped
 }
 
 /// [`get_provider_env_value`] with the process environment excluded. Useful when
@@ -27,6 +31,7 @@ fn non_empty(value: Option<String>) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     #[test]
     fn scoped_overrides_win_over_the_process_env() {
         // Chosen to be absent from any real environment.
@@ -42,6 +47,7 @@ mod tests {
         std::env::remove_var(key);
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     #[test]
     fn an_empty_scoped_value_falls_through_to_the_process_env() {
         let key = "PI_RS_TEST_PROVIDER_ENV_B";

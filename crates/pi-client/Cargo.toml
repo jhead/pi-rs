@@ -9,7 +9,7 @@ description = "Client for the Pi session server"
 
 [dependencies]
 pi-protocol.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 futures.workspace = true
 thiserror.workspace = true
 parking_lot.workspace = true

@@ -3,6 +3,8 @@
 //! Everything here runs against the real filesystem and the real shell, so every
 //! test is rooted in a `tempfile::TempDir` and no command escapes it.
 
+#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;

@@ -49,4 +49,5 @@ pub use simple_options::{
 };
 pub use transform_messages::{transform_messages, ToolCallIdNormalizer};
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod transport;

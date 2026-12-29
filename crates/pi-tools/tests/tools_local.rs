@@ -6,6 +6,8 @@
 //! fake environment are unit tests next to each tool; these are the ones that
 //! must exercise the real thing.
 
+#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+
 use std::sync::Arc;
 
 use pi_tools::tools::edit::EditToolDetails;

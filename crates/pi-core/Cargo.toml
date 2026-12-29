@@ -14,9 +14,14 @@ futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync", "rt", "time"] }
 tokio-stream.workspace = true
 rand.workspace = true
+web-time.workspace = true
+tokio.workspace = true
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+# Enable the Web Crypto backend for rand 0.8's thread_rng (UUIDv7).
+getrandom.workspace = true
 
 [dev-dependencies]
 pretty_assertions.workspace = true
