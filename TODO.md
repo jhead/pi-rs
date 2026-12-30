@@ -171,7 +171,7 @@ for workspace archival, restoration, and removal. The SDK packages and
 model catalog pin are unchanged in this range.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/99807607b652a36197568751315ed14405b5c9d4...295ba95efc37a1096fe9aea1f6ee518447968008)
 
-The latest review covers the next four commits through
+The following review covers the next four commits through
 `d5c6ac060b2949b62a0ff274da7e27fb10ed0cbb`. Rust local writes
 already check cancellation before submitting the write and finish once
 submitted. The port adds upstream regression coverage for an existing
@@ -180,6 +180,14 @@ shutdown and listing tests apply to the upstream environment daemon.
 Shell exit-time diagnostics remain deferred. The model catalog pin is
 unchanged.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/295ba95efc37a1096fe9aea1f6ee518447968008...d5c6ac060b2949b62a0ff274da7e27fb10ed0cbb)
+
+The latest review covers the next four commits through
+`6549fef836a13f6e9e8a073761c809616e5dd19a`. The Copilot Grok 4.7
+routing test now covers the Responses API in the pinned Rust catalog.
+The model catalog pin is unchanged. Radius relay reconnect and enrollment
+changes belong to the upstream environment daemon and Pi Roam. Widget
+file-picker guidance applies to Pi Roam's browser UI.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/d5c6ac060b2949b62a0ff274da7e27fb10ed0cbb...6549fef836a13f6e9e8a073761c809616e5dd19a)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's
