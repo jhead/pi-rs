@@ -412,6 +412,13 @@ fn manifest_metadata_is_available() {
     assert_eq!(generated_at, "2026-12-25T18:27:06.789Z");
 }
 
+/// Port of the upstream Copilot routing test in model-catalog-types.test.ts.
+#[test]
+fn copilot_grok_4_7_uses_the_responses_api() {
+    let model = builtin_model("github-copilot", "grok-4.7").expect("Copilot Grok 4.7");
+    assert_eq!(model.api, Api::OpenAiResponses);
+}
+
 #[test]
 fn catalog_preserves_input_limits_and_cache_lifetimes() {
     let model = builtin_model("anthropic", "claude-sonnet-4-6").unwrap();
