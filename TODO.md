@@ -181,13 +181,20 @@ Shell exit-time diagnostics remain deferred. The model catalog pin is
 unchanged.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/295ba95efc37a1096fe9aea1f6ee518447968008...d5c6ac060b2949b62a0ff274da7e27fb10ed0cbb)
 
-The latest review covers the next four commits through
+The following review covers the next four commits through
 `6549fef836a13f6e9e8a073761c809616e5dd19a`. The Copilot Grok 4.7
 routing test now covers the Responses API in the pinned Rust catalog.
 The model catalog pin is unchanged. Radius relay reconnect and enrollment
 changes belong to the upstream environment daemon and Pi Roam. Widget
 file-picker guidance applies to Pi Roam's browser UI.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/d5c6ac060b2949b62a0ff274da7e27fb10ed0cbb...6549fef836a13f6e9e8a073761c809616e5dd19a)
+
+The latest review covers the next commit through
+`58ac65df2476a35430267a9d0c77fb9f9cb9a5a4`. Normal-priority LaunchAgent and scheduled
+task settings apply to the upstream `pi-env` service installer. Rust's
+local shell launches commands from its host process. The catalog pin is
+unchanged.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/6549fef836a13f6e9e8a073761c809616e5dd19a...58ac65df2476a35430267a9d0c77fb9f9cb9a5a4)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's
