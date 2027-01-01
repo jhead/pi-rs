@@ -733,6 +733,24 @@ fn deepseek_thinking_format_toggles_a_thinking_object() {
 }
 
 #[test]
+fn moonshot_china_kimi_k2_7_code_omits_unsupported_thinking_off() {
+    let mut model = reasoning_model(
+        "moonshotai-cn",
+        "https://api.moonshot.cn/v1",
+        Some(ThinkingFormat::DeepSeek),
+    );
+    model.compat.as_mut().unwrap().supports_reasoning_effort = Some(false);
+    model.thinking_level_map = Some(thinking_map(&[(ModelThinkingLevel::Off, None)]));
+
+    for id in ["kimi-k2.7-code", "kimi-k2.7-code-highspeed"] {
+        model.id = id.into();
+        let body = build_body_for(&model, &Context::default(), &options_with_key("k")).unwrap();
+        assert!(body.get("thinking").is_none(), "{id}");
+        assert!(body.get("reasoning_effort").is_none(), "{id}");
+    }
+}
+
+#[test]
 fn together_thinking_format_uses_an_enabled_flag() {
     let model = reasoning_model("together", "https://api.together.ai/v1", None);
     let body = build_body_for(&model, &Context::default(), &with_effort("high")).unwrap();

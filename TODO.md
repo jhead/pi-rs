@@ -189,12 +189,24 @@ changes belong to the upstream environment daemon and Pi Roam. Widget
 file-picker guidance applies to Pi Roam's browser UI.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/d5c6ac060b2949b62a0ff274da7e27fb10ed0cbb...6549fef836a13f6e9e8a073761c809616e5dd19a)
 
-The latest review covers the next commit through
+The following review covers the next commit through
 `58ac65df2476a35430267a9d0c77fb9f9cb9a5a4`. Normal-priority LaunchAgent and scheduled
 task settings apply to the upstream `pi-env` service installer. Rust's
 local shell launches commands from its host process. The catalog pin is
 unchanged.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/6549fef836a13f6e9e8a073761c809616e5dd19a...58ac65df2476a35430267a9d0c77fb9f9cb9a5a4)
+
+The latest review covers the next five commits through
+`0bf1039d2114805fbbc88d9f5493b70205f55398`. Offline xAI Responses tests
+cover Grok 5 Beta's reasoning levels, output budget, image input, tool
+replay, and pricing thresholds. Moonshot China Kimi K2.7 Code tests
+cover the HighSpeed variant and omission of unsupported thinking-off
+fields. The catalog pin remains on Pi 1.12.0.
+The built-in Grok 5 Beta entry and global Moonshot
+delistings await a published catalog revision. The Moonshot default
+change belongs to the coding agent. Workspace removal and plugin
+dependency installation belong to Pi Roam.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/58ac65df2476a35430267a9d0c77fb9f9cb9a5a4...0bf1039d2114805fbbc88d9f5493b70205f55398)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's
