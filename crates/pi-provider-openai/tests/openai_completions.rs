@@ -737,7 +737,7 @@ fn moonshot_china_kimi_k2_7_code_omits_unsupported_thinking_off() {
     let mut model = reasoning_model(
         "moonshotai-cn",
         "https://api.moonshot.cn/v1",
-        Some(ThinkingFormat::DeepSeek),
+        Some(ThinkingFormat::Deepseek),
     );
     model.compat.as_mut().unwrap().supports_reasoning_effort = Some(false);
     model.thinking_level_map = Some(thinking_map(&[(ModelThinkingLevel::Off, None)]));
