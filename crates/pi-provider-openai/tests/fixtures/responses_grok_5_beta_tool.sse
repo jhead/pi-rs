@@ -1,0 +1,16 @@
+data: {"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_grok5","summary":[],"encrypted_content":null}}
+
+data: {"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_grok5","summary":[],"encrypted_content":"opaque-grok-reasoning"}}
+
+data: {"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"fc_grok5","call_id":"call_grok5","name":"lookup","arguments":"","status":"in_progress"}}
+
+data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"value\":"}
+
+data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"7}"}
+
+data: {"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","id":"fc_grok5","call_id":"call_grok5","name":"lookup","arguments":"{\"value\":7}","status":"completed"}}
+
+data: {"type":"response.completed","response":{"id":"resp_grok5","status":"completed","output":[{"type":"reasoning","id":"rs_grok5","summary":[],"encrypted_content":"opaque-grok-reasoning"},{"type":"function_call","id":"fc_grok5","call_id":"call_grok5","name":"lookup","arguments":"{\"value\":7}","status":"completed"}],"usage":{"input_tokens":100,"output_tokens":30,"total_tokens":130,"input_tokens_details":{"cached_tokens":20},"output_tokens_details":{"reasoning_tokens":25}}}}
+
+data: [DONE]
+

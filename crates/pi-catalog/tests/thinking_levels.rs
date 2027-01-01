@@ -134,11 +134,15 @@ fn opencode_go_kimi_k3_is_max_only() {
 
 #[test]
 fn moonshot_kimi_k2_7_code_excludes_thinking_off() {
-    for provider in ["moonshotai", "moonshotai-cn"] {
+    for (provider, model) in [
+        ("moonshotai", "kimi-k2.7-code"),
+        ("moonshotai-cn", "kimi-k2.7-code"),
+        ("moonshotai-cn", "kimi-k2.7-code-highspeed"),
+    ] {
         assert_eq!(
-            levels(provider, "kimi-k2.7-code"),
+            levels(provider, model),
             vec![L::Minimal, L::Low, L::Medium, L::High],
-            "{provider}"
+            "{provider}/{model}"
         );
     }
 }

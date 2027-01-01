@@ -7,8 +7,10 @@ mod common;
 use common::*;
 use pi_core::model::ModelThinkingLevel;
 use pi_core::{
-    Api, ApiClient, AssistantContent, CacheRetention, Context, Message, StopReason, Tool,
+    Api, ApiClient, AssistantContent, CacheRetention, Context, Message, Model, SimpleStreamOptions,
+    StopReason, ThinkingLevel, Tool, ToolResultMessage, Usage,
 };
+use pi_provider_common::cost::calculate_cost;
 use pi_provider_openai::openai_responses::build_body_for;
 use pi_provider_openai::options::ProviderOptionKey;
 use pi_provider_openai::OpenAiResponsesClient;
@@ -16,6 +18,34 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 const ENDPOINT: &str = "/responses";
+
+fn grok_5_beta(base_url: &str) -> Model {
+    // Upstream xAI metadata for exercising a custom model before the catalog updates.
+    serde_json::from_value(json!({
+        "id": "grok-5-beta",
+        "name": "Grok 5 Beta",
+        "api": "openai-responses",
+        "provider": "xai",
+        "baseUrl": base_url,
+        "reasoning": true,
+        "input": ["text", "image"],
+        "contextWindow": 576000,
+        "maxTokens": 128000,
+        "thinkingLevelMap": {
+            "off": null, "minimal": null, "low": "low", "medium": "medium",
+            "high": "high", "xhigh": null, "max": "max"
+        },
+        "compat": { "supportsLongCacheRetention": false },
+        "cost": {
+            "input": 1, "output": 3, "cacheRead": 0.1, "cacheWrite": 0,
+            "tiers": [
+                { "inputTokensAbove": 255999, "input": 2, "output": 6,
+                  "cacheRead": 0.2, "cacheWrite": 0 }
+            ]
+        }
+    }))
+    .unwrap()
+}
 
 // ============================================================================
 // Streaming
@@ -75,6 +105,95 @@ async fn reasoning_text_and_tool_call_produce_one_interleaved_sequence() {
     let call = message.tool_calls().next().unwrap();
     assert_eq!(call.id, "call_1|fc_1");
     assert_eq!(call.arguments["cmd"], json!("ls"));
+}
+
+#[tokio::test]
+async fn grok_5_beta_replays_reasoning_and_tool_results() {
+    let provider = MockProvider::sse(ENDPOINT, "responses_grok_5_beta_tool.sse").await;
+    let model = grok_5_beta(&provider.base_url());
+    let options = options_with_key("xai-test-token");
+    let context = Context::new(vec![Message::User(pi_core::UserMessage::text(
+        "Look up 7.",
+    ))]);
+    let stream = OpenAiResponsesClient::new()
+        .stream(&model, &context, &options)
+        .await
+        .unwrap();
+    let collected = collect(stream).await;
+    assert_eq!(
+        collected.sequence,
+        vec![
+            Ev::Start,
+            Ev::ThinkingStart(0),
+            Ev::ThinkingEnd(0, String::new()),
+            Ev::ToolCallStart(1),
+            Ev::ToolCallDelta(1, r#"{"value":"#.into()),
+            Ev::ToolCallDelta(1, "7}".into()),
+            Ev::ToolCallEnd(1, "lookup".into(), r#"{"value":7}"#.into()),
+            Ev::Done("toolUse".into()),
+        ]
+    );
+    let partial = collected.partial_at(5);
+    assert_eq!(partial.content.len(), 2);
+    assert_eq!(partial.tool_calls().next().unwrap().arguments["value"], 7);
+    let message = collected.terminal;
+    assert_eq!(message.stop_reason, StopReason::ToolUse);
+    assert_eq!(message.usage.input, 80);
+    assert_eq!(message.usage.cache_read, 20);
+    assert_eq!(message.usage.output, 30);
+    assert_eq!(message.usage.reasoning, Some(25));
+    assert_eq!(message.usage.total_tokens, 130);
+    let call = message.tool_calls().next().unwrap();
+    assert_eq!(call.id, "call_grok5|fc_grok5");
+    assert_eq!(call.arguments["value"], 7);
+
+    let mut context = context;
+    let result = ToolResultMessage::text(&call.id, &call.name, "seven", false);
+    context.messages.push(Message::Assistant(message));
+    context.messages.push(Message::ToolResult(result));
+    let body = build_body_for(&model, &context, &options).unwrap();
+    let items = body["input"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[0]["role"], "user");
+    assert_eq!(
+        items[1],
+        json!({
+            "type": "reasoning", "id": "rs_grok5", "summary": [],
+            "encrypted_content": "opaque-grok-reasoning"
+        })
+    );
+    assert_eq!(items[2]["type"], "function_call");
+    assert_eq!(items[2]["id"], "fc_grok5");
+    assert_eq!(items[2]["call_id"], "call_grok5");
+    assert_eq!(items[2]["name"], "lookup");
+    assert_eq!(items[2]["arguments"], r#"{"value":7}"#);
+    assert_eq!(
+        items[3],
+        json!({ "type": "function_call_output", "call_id": "call_grok5", "output": "seven" })
+    );
+}
+
+#[test]
+fn grok_5_beta_prices_all_tokens_at_the_matching_tier() {
+    let model = grok_5_beta("https://api.grok.com/v1");
+    for (input_tokens, multiplier) in [(255_999, 1.0), (256_000, 2.0), (256_001, 2.0)] {
+        let mut usage = Usage {
+            input: input_tokens - 100_000,
+            cache_read: 100_000,
+            output: 1_000,
+            total_tokens: input_tokens + 1_000,
+            ..Usage::default()
+        };
+        calculate_cost(&model, &mut usage);
+        let input = usage.input as f64 / 1_000_000.0 * multiplier;
+        let cache_read = 0.01 * multiplier;
+        let output = 0.003 * multiplier;
+        assert!((usage.cost.input - input).abs() < 1e-10);
+        assert!((usage.cost.cache_read - cache_read).abs() < 1e-10);
+        assert!((usage.cost.output - output).abs() < 1e-10);
+        assert_eq!(usage.cost.cache_write, 0.0);
+        assert!((usage.cost.total - (input + cache_read + output)).abs() < 1e-10);
+    }
 }
 
 #[tokio::test]
@@ -242,6 +361,89 @@ async fn azure_style_encrypted_reasoning_is_backfilled_from_the_terminal_respons
 // ============================================================================
 // Request building
 // ============================================================================
+
+#[tokio::test]
+async fn grok_5_beta_maps_effort_and_keeps_the_full_output_budget() {
+    let sse = "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_grok5\",\"status\":\"completed\"}}\n\ndata: [DONE]\n\n";
+    let provider = MockProvider::raw(ENDPOINT, sse, 200).await;
+    let model = grok_5_beta(&provider.base_url());
+    use ThinkingLevel::{High, Low, Max, Medium, Minimal, Xhigh};
+    assert_eq!(
+        model.supported_thinking_levels(),
+        vec![
+            ModelThinkingLevel::Low,
+            ModelThinkingLevel::Medium,
+            ModelThinkingLevel::High,
+            ModelThinkingLevel::Max,
+        ]
+    );
+    let client = OpenAiResponsesClient::new();
+    let context = Context::new(vec![Message::User(pi_core::UserMessage::text("Hello"))]);
+    let mut options = SimpleStreamOptions {
+        stream: options_with_key("xai-test-token"),
+        ..Default::default()
+    };
+    options.stream.cache_retention = Some(CacheRetention::Long);
+    for (requested, effort) in [
+        (Minimal, "low"),
+        (Low, "low"),
+        (Medium, "medium"),
+        (High, "high"),
+        (Xhigh, "max"),
+        (Max, "max"),
+    ] {
+        options.reasoning = Some(requested);
+        let stream = client
+            .stream_simple(&model, &context, &options)
+            .await
+            .unwrap();
+        assert_eq!(collect(stream).await.terminal.stop_reason, StopReason::Stop);
+        let body = provider.request_body();
+        assert_eq!(body["model"], "grok-5-beta");
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["store"], false);
+        assert_eq!(body["max_output_tokens"], 128_000);
+        assert_eq!(body["reasoning"]["effort"], effort, "{requested:?}");
+        assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+        assert!(body.get("prompt_cache_retention").is_none());
+        assert_eq!(
+            provider.header("authorization").as_deref(),
+            Some("Bearer xai-test-token")
+        );
+    }
+}
+
+#[test]
+fn grok_5_beta_accepts_images_without_an_explicit_effort() {
+    let model = grok_5_beta("https://api.grok.com/v1");
+    let message = serde_json::from_value(json!({
+        "role": "user",
+        "content": [
+            { "type": "text", "text": "Describe this image." },
+            { "type": "image", "data": "aW1hZ2U=", "mimeType": "image/png" }
+        ],
+        "timestamp": 1
+    }))
+    .unwrap();
+    let body = build_body_for(
+        &model,
+        &Context::new(vec![message]),
+        &options_with_key("xai-test-token"),
+    )
+    .unwrap();
+    assert!(body.get("reasoning").is_none());
+    assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+    assert_eq!(
+        body["input"],
+        json!([{
+            "role": "user",
+            "content": [
+                { "type": "input_text", "text": "Describe this image." },
+                { "type": "input_image", "image_url": "data:image/png;base64,aW1hZ2U=", "detail": "auto" }
+            ]
+        }])
+    );
+}
 
 #[tokio::test]
 async fn request_defaults_match_upstream() {
