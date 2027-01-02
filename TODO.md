@@ -196,7 +196,7 @@ local shell launches commands from its host process. The catalog pin is
 unchanged.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/6549fef836a13f6e9e8a073761c809616e5dd19a...58ac65df2476a35430267a9d0c77fb9f9cb9a5a4)
 
-The latest review covers the next five commits through
+The following review covers the next five commits through
 `0bf1039d2114805fbbc88d9f5493b70205f55398`. Offline xAI Responses tests
 cover Grok 5 Beta's reasoning levels, output budget, image input, tool
 replay, and pricing thresholds. Moonshot China Kimi K2.7 Code tests
@@ -207,6 +207,16 @@ delistings await a published catalog revision. The Moonshot default
 change belongs to the coding agent. Workspace removal and plugin
 dependency installation belong to Pi Roam.
 [Upstream comparison](https://github.com/earendil-works/pi/compare/58ac65df2476a35430267a9d0c77fb9f9cb9a5a4...0bf1039d2114805fbbc88d9f5493b70205f55398)
+
+The latest review covers the next 45 commits through
+`fb582c9f461a7b5711aff99d59de29aff4d0be96`. Pi Roam's interface,
+installation, and remote execution context changes apply to the app.
+Chord's HTTP route mirroring and plugin API versioning apply to its
+Node host. The remaining changes cover upstream release tooling.
+The SDK needs no port for this range. The Pi 1.12.0 catalog pin is
+unchanged, so the Grok 5 Beta entry and global Moonshot delistings
+still await a published catalog revision.
+[Upstream comparison](https://github.com/earendil-works/pi/compare/0bf1039d2114805fbbc88d9f5493b70205f55398...fb582c9f461a7b5711aff99d59de29aff4d0be96)
 
 The SDK uses the host's existing manual OAuth prompt interface. Dedicated
 redirect catchers, Radius-specific catalog storage, and the coding agent's
